@@ -81,9 +81,18 @@ struct D3DRenderer::Impl {
         D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1,
                                        D3D_FEATURE_LEVEL_10_0 };
         UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
-        HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags,
-                                       levels, 3, D3D11_SDK_VERSION, &dev, nullptr, &ctx);
-        if (FAILED(hr)) {
+        D3D_DRIVER_TYPE type = D3D_DRIVER_TYPE_HARDWARE;
+
+        // 测试钩子：强制 WARP，验证软件设备路径
+        wchar_t force[8] = {};
+        if (GetEnvironmentVariableW(L"LITEVIEW_FORCE_WARP", force, 8) > 0 &&
+            force[0] != L'0') {
+            type = D3D_DRIVER_TYPE_WARP;
+        }
+
+        HRESULT hr = D3D11CreateDevice(nullptr, type, nullptr, flags, levels, 3,
+                                       D3D11_SDK_VERSION, &dev, nullptr, &ctx);
+        if (FAILED(hr) && type == D3D_DRIVER_TYPE_HARDWARE) {
             hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags,
                                    levels, 3, D3D11_SDK_VERSION, &dev, nullptr, &ctx);
         }
@@ -382,4 +391,5 @@ void D3DRenderer::Recover()
 
     Shutdown();
     if (Init(hwnd) && image) SetImage(*image);
+    InvalidateRect(hwnd, nullptr, FALSE);
 }

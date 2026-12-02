@@ -2,9 +2,9 @@
 
 只用 Win32 API，单文件绿色 exe。目标：JPEGView 级别的启动速度与内存占用，外加窗口置顶与零依赖分发；图形化设置仍在规划中。
 
-## 当前状态（1.3.0-dev）
+## 当前状态（1.3.0）
 
-约 392 KB 单文件 exe（401,408 字节），Win32 + WIC + Direct3D 11，静态链接 CRT，不依赖任何第三方 DLL。已实现：
+约 392 KB 单文件 exe（400,896 字节），Win32 + WIC + Direct3D 11，静态链接 CRT，不依赖任何第三方 DLL。已实现：
 
 - WIC 解码：JPG / PNG / BMP / GIF / TIFF / ICO / WDP / JXR（WebP、HEIC、AVIF、JXL 需系统已装对应扩展）
 - EXIF 方向自动校正
@@ -77,6 +77,20 @@ LiteView.exe [图片路径]
 - `build/test/report.json` — 每张图的解码结果、启动毫秒数、内存占用
 
 自检输出形如 `decode <路径>: OK/FAILED  <宽>x<高>  alpha=<0|1>`。
+
+调试时可用 `LITEVIEW_FORCE_WARP=1` 强制 WARP，验证软件设备路径。
+
+## 性能（本机实测）
+
+环境：Windows 10 + AMD Radeon R7 集显，1920×1200 JPEG。
+
+| 场景 | 结果 |
+|---|---|
+| 进程内首帧（含解码、上传、首帧渲染） | 约 280 ms |
+| 稳定帧（平移 / 缩放，1080p 窗口） | 约 2 ms |
+| `./test.sh` 测得的启动时间 | 约 0.8 s（含进程创建与杀软扫描） |
+| 工作集 | 约 52 MB |
+| 与 1.2.0 CPU Lanczos 同图对比 | PSNR 56.4 dB，平均误差 0.15/255 |
 
 ## 已知限制
 
@@ -184,13 +198,14 @@ LiteView/
 - 新增 Lanczos3（缩小）/ Catmull-Rom（放大）重采样与 mip 链，默认平滑显示
 - 右键新增「锐化」勾选项，开启后全倍率使用最近邻
 
-### 1.3.0（开发中）
+### 1.3.0
 - 渲染改为 Direct3D 11 + DXGI flip-model，移除 GDI 与 CPU 重采样
 - 平滑：CPU mip 链 + GPU 双三次 shader；锐化：GPU 点采样
 - Shader 预编译为字节码，运行时不再依赖 `d3dcompiler_47.dll`
 - 设备创建与 WIC 解码并行，首帧在 `ShowWindow` 前完成
 - 透明通道正确混合，不再显示为黑色
 - 硬件设备创建失败时自动改用 WARP
+- 系统要求调整为 Windows 10/11
 
 ## 许可证
 
