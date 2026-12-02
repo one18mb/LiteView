@@ -501,6 +501,7 @@ static bool LoadImage(const std::wstring& path, bool refit = true)
 
 static void ReloadAfterDeviceLoss()
 {
+    if (g_renderer.IsReady() && g.fullscreen) g_renderer.SetComposed(true);
     if (g.w <= 0) return;
     std::wstring path = CurrentPath();
     if (!path.empty()) LoadImage(path, false);
@@ -576,6 +577,7 @@ static void ToggleFullscreen()
                      SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE);
         g.fullscreen = false;
     }
+    if (g_renderer.IsReady()) g_renderer.SetComposed(g.fullscreen);
     RecalcFit();
     InvalidateRect(g.hwnd, nullptr, FALSE);
 }
@@ -700,6 +702,25 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                      r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
         return 0;
     }
+
+    case WM_DISPLAYCHANGE:
+        // 覆盖层或显示器切换分辨率/刷新率后，重算布局并重建后台缓冲
+        if (g.w > 0) {
+            if (g.fit) RecalcFit();
+            else ClampOffsets();
+            if (g_renderer.IsReady()) {
+                RECT rc = {};
+                GetClientRect(hwnd, &rc);
+                g_renderer.Resize(rc.right, rc.bottom);
+            }
+        }
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+
+    case WM_ACTIVATEAPP:
+        // 覆盖层关闭/窗口重新激活后强制补一帧，避免停留在旧画面
+        if (wp) InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
 
     case WM_GETMINMAXINFO: {
         MINMAXINFO* mmi = reinterpret_cast<MINMAXINFO*>(lp);

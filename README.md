@@ -2,14 +2,14 @@
 
 只用 Win32 API，单文件绿色 exe。目标：JPEGView 级别的启动速度与内存占用，外加窗口置顶与零依赖分发；图形化设置仍在规划中。
 
-## 当前状态（1.3.0）
+## 当前状态（1.3.1）
 
-约 401 KB 单文件 exe（410,112 字节），Win32 + WIC + Direct3D 11，静态链接 CRT，不依赖任何第三方 DLL。已实现：
+约 402 KB 单文件 exe（411,136 字节），Win32 + WIC + Direct3D 11，静态链接 CRT，不依赖任何第三方 DLL。已实现：
 
 - WIC 解码：JPG / PNG / BMP / GIF / TIFF / ICO / WDP / JXR（WebP、HEIC、AVIF、JXL 需系统已装对应扩展）
 - EXIF 方向自动校正
 - 缩放：滚轮自由缩放（光标锚点）、Shift + 滚轮档位缩放、适应窗口 / 原始大小
-- GPU 渲染：D3D11 flip-model 交换链 + 双三次 shader，mip 链由 CPU 预生成；右键「锐化」切到全倍率点采样
+- GPU 渲染：窗口模式 D3D11 flip-model，全屏切 blt 保持 DWM 合成；双三次 shader + CPU mip 链；右键「锐化」切到全倍率点采样
 - 100% 显示直接取原像素；缩放由 CPU 选定 mip 层并传入层尺寸，shader 用 `Load` 抽头，不再逐像素求导
 - 不透明图关闭 Alpha 混合，铺满客户区时跳过清屏
 - 纹理尺寸按设备特性级别检查（FL11 单边 16384，FL10 8192），超出时提示并拒绝打开
@@ -221,6 +221,10 @@ LiteView/
 - 缩放上限由 16 倍提升到 256 倍，Shift + 滚轮档位同步扩展到 25600%
 - 新增 Lanczos3（缩小）/ Catmull-Rom（放大）重采样与 mip 链，默认平滑显示
 - 右键新增「锐化」勾选项，开启后全倍率使用最近邻
+
+### 1.3.1
+- 全屏改用 blt 交换链（DWM 始终合成），窗口模式仍为 flip-model；Radeon 覆盖层等第三方覆盖层不再触发独立扫描切换
+- 显示模式变化、窗口重新激活时补帧；设备丢失后按窗口/全屏状态重建交换链
 
 ### 1.3.0
 - 渲染改为 Direct3D 11 + DXGI flip-model，移除 GDI 与 CPU 重采样

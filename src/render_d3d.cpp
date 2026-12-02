@@ -54,6 +54,7 @@ struct D3DRenderer::Impl {
     int mipCount = 0;
     int maxTexDim = 0;
     bool opaque = false;
+    bool composed = false;   // 全屏时用 blt 交换链保持 DWM 合成
     std::vector<int> levelW;
     std::vector<int> levelH;
 
@@ -120,7 +121,7 @@ struct D3DRenderer::Impl {
         return true;
     }
 
-    bool CreateSwapChain()
+    bool CreateSwapChain(bool useBlt)
     {
         IDXGIDevice* dxgiDev = nullptr;
         IDXGIAdapter* adapter = nullptr;
@@ -136,9 +137,16 @@ struct D3DRenderer::Impl {
             desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
             desc.SampleDesc.Count = 1;
             desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-            desc.BufferCount = 2;
-            desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+            desc.Scaling = DXGI_SCALING_STRETCH;
             desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+            if (useBlt) {
+                // blt 模型不参与 DirectFlip/MPO/VRR，DWM 始终负责合成
+                desc.BufferCount = 1;
+                desc.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+            } else {
+                desc.BufferCount = 2;
+                desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+            }
             ok = SUCCEEDED(factory->CreateSwapChainForHwnd(dev, hwnd, &desc, nullptr,
                                                            nullptr, &swap));
         }
@@ -221,7 +229,7 @@ struct D3DRenderer::Impl {
 
     bool CreateAll()
     {
-        return CreateDevice() && CreateSwapChain() && CreateTarget() &&
+        return CreateDevice() && CreateSwapChain(false) && CreateTarget() &&
                CreateShaders() && CreateStates();
     }
 
@@ -378,6 +386,36 @@ bool D3DRenderer::Resize(int width, int height)
     d.width = width;
     d.height = height;
     return d.CreateTarget();
+}
+
+bool D3DRenderer::SetComposed(bool composed)
+{
+    if (!impl_ || !impl_->dev || !impl_->ctx || !impl_->swap) return false;
+    Impl& d = *impl_;
+    if (d.composed == composed) return true;
+
+    d.ctx->OMSetRenderTargets(0, nullptr, nullptr);
+    d.ReleaseTarget();
+    d.ctx->ClearState();
+    d.ctx->Flush();
+    d.swap->Release();
+    d.swap = nullptr;
+
+    if (d.CreateSwapChain(composed) && d.CreateTarget()) {
+        d.composed = composed;
+        return true;
+    }
+
+    // 切换失败：恢复原模式，保证窗口始终有可呈现的目标
+    d.ReleaseTarget();
+    if (d.swap) {
+        d.swap->Release();
+        d.swap = nullptr;
+    }
+    if (d.CreateSwapChain(d.composed)) {
+        d.CreateTarget();
+    }
+    return false;
 }
 
 bool D3DRenderer::SetImage(const MipChain& mips)
