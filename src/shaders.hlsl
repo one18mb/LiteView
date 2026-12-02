@@ -1,7 +1,7 @@
 cbuffer Params : register(b0) {
-    float4 gRect;         // 目标矩形 x, y, w, h（像素）
-    float4 gViewportTex;  // 视口 w, h, 纹理 w, h
-    float4 gMisc;         // mip 层数, 是否锐化, 0, 0
+    float4 gRect;      // 目标矩形 x, y, w, h（像素）
+    float4 gViewport;  // 客户区 w, h, 0, 0
+    float4 gLevel;     // 选中 mip 的 w, h, lod, 0
 };
 
 struct VSOut {
@@ -12,8 +12,8 @@ struct VSOut {
 VSOut VSMain(uint id : SV_VertexID) {
     float2 corner = float2(id & 1, (id >> 1) & 1);
     float2 px = gRect.xy + corner * gRect.zw;
-    float2 ndc = float2(px.x / gViewportTex.x * 2.0 - 1.0,
-                        1.0 - px.y / gViewportTex.y * 2.0);
+    float2 ndc = float2(px.x / gViewport.x * 2.0 - 1.0,
+                        1.0 - px.y / gViewport.y * 2.0);
     VSOut o;
     o.pos = float4(ndc, 0.0, 1.0);
     o.uv = corner;
@@ -31,32 +31,38 @@ float Cubic(float x) {
 }
 
 float4 PSSmooth(VSOut i) : SV_Target {
-    // 每屏幕像素覆盖多少源像素，据此选 mip 层
-    float2 stepUV = max(abs(ddx(i.uv)), abs(ddy(i.uv)));
-    float2 srcStep = stepUV * gViewportTex.zw;
-    float lodF = log2(max(max(srcStep.x, srcStep.y), 1e-8));
-    uint lod = (uint)clamp(floor(lodF), 0.0, max(gMisc.x - 1.0, 0.0));
-
-    uint lw = 0, lh = 0, lvls = 0;
-    tex.GetDimensions(lod, lw, lh, lvls);
-    float2 levelSize = max(float2(lw, lh), 1.0);
+    // 层与层尺寸由 CPU 选定：这里不再做 ddx/ddy 与 GetDimensions
+    float2 levelSize = max(gLevel.xy, 1.0);
+    uint lod = (uint)gLevel.z;
 
     float2 coord = i.uv * levelSize - 0.5;
     float2 base = floor(coord);
     float2 f = coord - base;
+    int2 baseI = (int2)base;
+    int2 last = int2(levelSize) - 1;
 
+    // 点采样取整 + CLAMP 边界，与原来 SampleLevel 取到的纹素完全一致
     float4 acc = 0.0;
     [unroll] for (int y = -1; y <= 2; ++y) {
         float wy = Cubic(y - f.y);
         [unroll] for (int x = -1; x <= 2; ++x) {
             float wx = Cubic(x - f.x);
-            float2 uv = (base + float2(x, y) + 0.5) / levelSize;
-            acc += tex.SampleLevel(smp, uv, lod) * (wx * wy);
+            int2 p = clamp(baseI + int2(x, y), int2(0, 0), last);
+            acc += tex.Load(int3(p, lod)) * (wx * wy);
         }
     }
     acc = saturate(acc);
     acc.rgb = min(acc.rgb, acc.a);   // 预乘 alpha 不越界
     return acc;
+}
+
+// 100%：屏幕像素与源像素一一对应，双三次权重退化为原位取值。
+float4 PSExact(VSOut i) : SV_Target {
+    int2 last = (int2)gLevel.xy - 1;
+    int2 p = clamp((int2)floor(i.uv * gLevel.xy), int2(0, 0), last);
+    float4 c = saturate(tex.Load(int3(p, 0)));
+    c.rgb = min(c.rgb, c.a);
+    return c;
 }
 
 float4 PSSharp(VSOut i) : SV_Target {

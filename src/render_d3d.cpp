@@ -16,9 +16,15 @@ namespace {
 
 struct Params {
     float rect[4];
-    float viewportTex[4];
-    float misc[4];
+    float viewport[4];
+    float level[4];   // 选中 mip 的 w, h, lod, 0
 };
+
+void WaitGpuQuery(ID3D11DeviceContext* ctx, ID3D11Query* query)
+{
+    while (ctx->GetData(query, nullptr, 0, 0) == S_FALSE) {
+    }
+}
 
 } // namespace
 
@@ -33,6 +39,7 @@ struct D3DRenderer::Impl {
     ID3D11RenderTargetView* rtv = nullptr;
     ID3D11VertexShader* vs = nullptr;
     ID3D11PixelShader* psSmooth = nullptr;
+    ID3D11PixelShader* psExact = nullptr;
     ID3D11PixelShader* psSharp = nullptr;
     ID3D11SamplerState* sampler = nullptr;
     ID3D11BlendState* blend = nullptr;
@@ -45,6 +52,10 @@ struct D3DRenderer::Impl {
     int texW = 0;
     int texH = 0;
     int mipCount = 0;
+    int maxTexDim = 0;
+    bool opaque = false;
+    std::vector<int> levelW;
+    std::vector<int> levelH;
 
     void ReleaseImage()
     {
@@ -52,6 +63,9 @@ struct D3DRenderer::Impl {
         if (tex) { tex->Release(); tex = nullptr; }
         texW = texH = 0;
         mipCount = 0;
+        opaque = false;
+        levelW.clear();
+        levelH.clear();
     }
 
     void ReleaseTarget()
@@ -68,18 +82,21 @@ struct D3DRenderer::Impl {
         if (blend) { blend->Release(); blend = nullptr; }
         if (sampler) { sampler->Release(); sampler = nullptr; }
         if (psSharp) { psSharp->Release(); psSharp = nullptr; }
+        if (psExact) { psExact->Release(); psExact = nullptr; }
         if (psSmooth) { psSmooth->Release(); psSmooth = nullptr; }
         if (vs) { vs->Release(); vs = nullptr; }
         if (swap) { swap->Release(); swap = nullptr; }
         if (ctx) { ctx->Release(); ctx = nullptr; }
         if (dev) { dev->Release(); dev = nullptr; }
         width = height = 0;
+        maxTexDim = 0;
     }
 
     bool CreateDevice()
     {
         D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1,
                                        D3D_FEATURE_LEVEL_10_0 };
+        D3D_FEATURE_LEVEL got = D3D_FEATURE_LEVEL_10_0;
         UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
         D3D_DRIVER_TYPE type = D3D_DRIVER_TYPE_HARDWARE;
 
@@ -91,12 +108,16 @@ struct D3DRenderer::Impl {
         }
 
         HRESULT hr = D3D11CreateDevice(nullptr, type, nullptr, flags, levels, 3,
-                                       D3D11_SDK_VERSION, &dev, nullptr, &ctx);
+                                       D3D11_SDK_VERSION, &dev, &got, &ctx);
         if (FAILED(hr) && type == D3D_DRIVER_TYPE_HARDWARE) {
             hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags,
-                                   levels, 3, D3D11_SDK_VERSION, &dev, nullptr, &ctx);
+                                   levels, 3, D3D11_SDK_VERSION, &dev, &got, &ctx);
         }
-        return SUCCEEDED(hr) && dev && ctx;
+        if (FAILED(hr) || !dev || !ctx) return false;
+
+        // FL11 单边上限 16384，FL10 为 8192
+        maxTexDim = got >= D3D_FEATURE_LEVEL_11_0 ? 16384 : 8192;
+        return true;
     }
 
     bool CreateSwapChain()
@@ -156,6 +177,10 @@ struct D3DRenderer::Impl {
                                           &psSmooth)) || !psSmooth) {
             return false;
         }
+        if (FAILED(dev->CreatePixelShader(kShaderExact, kShaderExactSize, nullptr,
+                                          &psExact)) || !psExact) {
+            return false;
+        }
         if (FAILED(dev->CreatePixelShader(kShaderSharp, kShaderSharpSize, nullptr,
                                           &psSharp)) || !psSharp) {
             return false;
@@ -198,6 +223,80 @@ struct D3DRenderer::Impl {
     {
         return CreateDevice() && CreateSwapChain() && CreateTarget() &&
                CreateShaders() && CreateStates();
+    }
+
+    bool RenderScene(const ViewState& view, ID3D11RenderTargetView* target, int cw, int ch)
+    {
+        if (!target || cw <= 0 || ch <= 0) return false;
+
+        ctx->OMSetRenderTargets(1, &target, nullptr);
+        D3D11_VIEWPORT vp = { 0.0f, 0.0f, static_cast<FLOAT>(cw),
+                              static_cast<FLOAT>(ch), 0.0f, 1.0f };
+        ctx->RSSetViewports(1, &vp);
+
+        const bool hasImage = srv && view.imageW > 0 && view.imageH > 0 &&
+                              view.scale > 0.0;
+        const int dw = hasImage ? static_cast<int>(lround(view.imageW * view.scale)) : 0;
+        const int dh = hasImage ? static_cast<int>(lround(view.imageH * view.scale)) : 0;
+        const bool drawable = dw > 0 && dh > 0;
+
+        // 不透明图铺满客户区时每个像素都会被重写，清屏可以省掉
+        const bool fullCover = drawable && opaque && view.offX <= 0 && view.offY <= 0 &&
+                               view.offX + dw >= cw && view.offY + dh >= ch;
+        if (!fullCover) {
+            const float clear[4] = { 0.11f, 0.11f, 0.12f, 1.0f };
+            ctx->ClearRenderTargetView(target, clear);
+        }
+        if (!drawable) return false;
+
+        // 层与层尺寸由 CPU 统一选，与 mip 链的实际尺寸一致
+        int lod = 0;
+        const double srcStep = std::max(static_cast<double>(texW) / dw,
+                                        static_cast<double>(texH) / dh);
+        if (srcStep > 1.0) {
+            lod = static_cast<int>(std::floor(std::log2(srcStep)));
+            if (lod > mipCount - 1) lod = mipCount - 1;
+            if (lod < 0) lod = 0;
+        }
+        int lw = texW, lh = texH;
+        if (lod < static_cast<int>(levelW.size()) &&
+            lod < static_cast<int>(levelH.size())) {
+            lw = levelW[lod];
+            lh = levelH[lod];
+        }
+
+        // 100% 且目标尺寸等于源尺寸：双三次权重退化为原位取值
+        const bool exact = !view.sharpen && view.scale == 1.0 &&
+                           dw == texW && dh == texH;
+        ID3D11PixelShader* ps = exact ? psExact : (view.sharpen ? psSharp : psSmooth);
+
+        Params p = {};
+        p.rect[0] = static_cast<float>(view.offX);
+        p.rect[1] = static_cast<float>(view.offY);
+        p.rect[2] = static_cast<float>(dw);
+        p.rect[3] = static_cast<float>(dh);
+        p.viewport[0] = static_cast<float>(cw);
+        p.viewport[1] = static_cast<float>(ch);
+        p.level[0] = static_cast<float>(lw);
+        p.level[1] = static_cast<float>(lh);
+        p.level[2] = static_cast<float>(lod);
+
+        D3D11_MAPPED_SUBRESOURCE ms = {};
+        if (SUCCEEDED(ctx->Map(cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
+            std::memcpy(ms.pData, &p, sizeof(p));
+            ctx->Unmap(cb, 0);
+        }
+
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+        ctx->VSSetShader(vs, nullptr, 0);
+        ctx->VSSetConstantBuffers(0, 1, &cb);
+        ctx->PSSetShader(ps, nullptr, 0);
+        ctx->PSSetConstantBuffers(0, 1, &cb);
+        ctx->PSSetShaderResources(0, 1, &srv);
+        ctx->PSSetSamplers(0, 1, &sampler);
+        ctx->OMSetBlendState(opaque ? nullptr : blend, nullptr, 0xFFFFFFFF);
+        ctx->Draw(4, 0);
+        return true;
     }
 
     static DWORD WINAPI ThreadProc(LPVOID param);
@@ -290,6 +389,10 @@ bool D3DRenderer::SetImage(const MipChain& mips)
     const int levels = mips.LevelCount();
     const UINT texW = static_cast<UINT>(mips.Width());
     const UINT texH = static_cast<UINT>(mips.Height());
+    if (d.maxTexDim <= 0 || texW > static_cast<UINT>(d.maxTexDim) ||
+        texH > static_cast<UINT>(d.maxTexDim)) {
+        return false;
+    }
     const bool reuse = d.tex && d.texW == static_cast<int>(texW) &&
                        d.texH == static_cast<int>(texH) && d.mipCount == levels;
 
@@ -334,14 +437,24 @@ bool D3DRenderer::SetImage(const MipChain& mips)
         d.mipCount = levels;
     }
 
+    d.levelW.assign(levels, 0);
+    d.levelH.assign(levels, 0);
     for (int i = 0; i < levels; ++i) {
         const uint32_t* px = nullptr;
         int lw = 0, lh = 0, stride = 0;
         if (!mips.GetLevel(i, &px, &lw, &lh, &stride)) break;
+        d.levelW[i] = lw;
+        d.levelH[i] = lh;
         d.ctx->UpdateSubresource(d.tex, static_cast<UINT>(i), nullptr, px,
                                  static_cast<UINT>(stride * 4), 0);
     }
+    d.opaque = !mips.HasAlpha();
     return true;
+}
+
+int D3DRenderer::MaxImageDimension() const
+{
+    return impl_ ? impl_->maxTexDim : 0;
 }
 
 bool D3DRenderer::Draw(const ViewState& view)
@@ -354,53 +467,103 @@ bool D3DRenderer::Draw(const ViewState& view)
     }
     if (!d.rtv || d.width <= 0 || d.height <= 0) return true;
 
-    ID3D11RenderTargetView* rtv = d.rtv;
-    d.ctx->OMSetRenderTargets(1, &rtv, nullptr);
-    D3D11_VIEWPORT vp = { 0.0f, 0.0f, static_cast<FLOAT>(d.width),
-                          static_cast<FLOAT>(d.height), 0.0f, 1.0f };
-    d.ctx->RSSetViewports(1, &vp);
-
-    const float clear[4] = { 0.11f, 0.11f, 0.12f, 1.0f };
-    d.ctx->ClearRenderTargetView(rtv, clear);
-
-    if (d.srv && view.imageW > 0 && view.imageH > 0 && view.scale > 0.0) {
-        const int dw = static_cast<int>(lround(view.imageW * view.scale));
-        const int dh = static_cast<int>(lround(view.imageH * view.scale));
-
-        Params p = {};
-        p.rect[0] = static_cast<float>(view.offX);
-        p.rect[1] = static_cast<float>(view.offY);
-        p.rect[2] = static_cast<float>(dw);
-        p.rect[3] = static_cast<float>(dh);
-        p.viewportTex[0] = static_cast<float>(d.width);
-        p.viewportTex[1] = static_cast<float>(d.height);
-        p.viewportTex[2] = static_cast<float>(d.texW);
-        p.viewportTex[3] = static_cast<float>(d.texH);
-        p.misc[0] = static_cast<float>(d.mipCount);
-        p.misc[1] = view.sharpen ? 1.0f : 0.0f;
-
-        D3D11_MAPPED_SUBRESOURCE ms = {};
-        if (SUCCEEDED(d.ctx->Map(d.cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
-            std::memcpy(ms.pData, &p, sizeof(p));
-            d.ctx->Unmap(d.cb, 0);
-        }
-
-        d.ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-        d.ctx->VSSetShader(d.vs, nullptr, 0);
-        d.ctx->VSSetConstantBuffers(0, 1, &d.cb);
-        d.ctx->PSSetShader(view.sharpen ? d.psSharp : d.psSmooth, nullptr, 0);
-        d.ctx->PSSetConstantBuffers(0, 1, &d.cb);
-        d.ctx->PSSetShaderResources(0, 1, &d.srv);
-        d.ctx->PSSetSamplers(0, 1, &d.sampler);
-        d.ctx->OMSetBlendState(d.blend, nullptr, 0xFFFFFFFF);
-        d.ctx->Draw(4, 0);
-    }
+    d.RenderScene(view, d.rtv, d.width, d.height);
 
     HRESULT hr = d.swap->Present(1, 0);
     if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
         Recover();
         return false;
     }
+    return true;
+}
+
+bool D3DRenderer::Bench(int imageW, int imageH, int frames, std::vector<BenchSample>* out)
+{
+    if (!impl_ || !impl_->dev || !impl_->ctx || !impl_->ready.load() || !out ||
+        frames <= 0 || imageW <= 0 || imageH <= 0) {
+        return false;
+    }
+    Impl& d = *impl_;
+
+    ID3D11Query* query = nullptr;
+    D3D11_QUERY_DESC qd = {};
+    qd.Query = D3D11_QUERY_EVENT;
+    if (FAILED(d.dev->CreateQuery(&qd, &query)) || !query) return false;
+
+    LARGE_INTEGER freq = {};
+    QueryPerformanceFrequency(&freq);
+
+    const int sizes[2][2] = { { 1920, 1080 }, { 3840, 2160 } };
+    for (int s = 0; s < 2; ++s) {
+        const int cw = sizes[s][0];
+        const int ch = sizes[s][1];
+
+        D3D11_TEXTURE2D_DESC td = {};
+        td.Width = static_cast<UINT>(cw);
+        td.Height = static_cast<UINT>(ch);
+        td.MipLevels = 1;
+        td.ArraySize = 1;
+        td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        td.SampleDesc.Count = 1;
+        td.Usage = D3D11_USAGE_DEFAULT;
+        td.BindFlags = D3D11_BIND_RENDER_TARGET;
+
+        ID3D11Texture2D* targetTex = nullptr;
+        ID3D11RenderTargetView* target = nullptr;
+        if (FAILED(d.dev->CreateTexture2D(&td, nullptr, &targetTex)) || !targetTex) {
+            query->Release();
+            return false;
+        }
+        if (FAILED(d.dev->CreateRenderTargetView(targetTex, nullptr, &target)) || !target) {
+            targetTex->Release();
+            query->Release();
+            return false;
+        }
+
+        ViewState v;
+        v.clientW = cw;
+        v.clientH = ch;
+        v.imageW = imageW;
+        v.imageH = imageH;
+        v.scale = std::min(static_cast<double>(cw) / imageW,
+                           static_cast<double>(ch) / imageH);
+        const int dw = static_cast<int>(lround(imageW * v.scale));
+        const int dh = static_cast<int>(lround(imageH * v.scale));
+        v.offX = (cw - dw) / 2;
+        v.offY = (ch - dh) / 2;
+
+        for (int mode = 0; mode < 2; ++mode) {
+            v.sharpen = mode == 1;
+            for (int i = 0; i < 2; ++i) d.RenderScene(v, target, cw, ch);
+            d.ctx->End(query);
+            d.ctx->Flush();
+            WaitGpuQuery(d.ctx, query);
+
+            LARGE_INTEGER t0 = {};
+            LARGE_INTEGER t1 = {};
+            QueryPerformanceCounter(&t0);
+            for (int i = 0; i < frames; ++i) d.RenderScene(v, target, cw, ch);
+            d.ctx->End(query);
+            d.ctx->Flush();
+            WaitGpuQuery(d.ctx, query);
+            QueryPerformanceCounter(&t1);
+
+            BenchSample sample;
+            sample.clientW = cw;
+            sample.clientH = ch;
+            sample.sharpen = v.sharpen;
+            sample.ms = static_cast<double>(t1.QuadPart - t0.QuadPart) * 1000.0 /
+                        static_cast<double>(freq.QuadPart) / frames;
+            out->push_back(sample);
+        }
+
+        d.ctx->OMSetRenderTargets(0, nullptr, nullptr);
+        target->Release();
+        targetTex->Release();
+    }
+
+    d.ctx->ClearState();
+    query->Release();
     return true;
 }
 

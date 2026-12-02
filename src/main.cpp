@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -461,6 +462,19 @@ static bool LoadImage(const std::wstring& path, bool refit = true)
     int w = 0, h = 0;
     if (!LoadImageFromFile(path.c_str(), &bmp, &w, &h, nullptr)) return false;
 
+    // 设备可能在解码期间已建好；这里同时拿到纹理尺寸上限
+    g_renderer.WaitReady();
+    const int maxDim = g_renderer.MaxImageDimension();
+    if (maxDim > 0 && (w > maxDim || h > maxDim)) {
+        DeleteObject(bmp);
+        WCHAR msg[160];
+        _snwprintf(msg, 160,
+                   L"图片尺寸 %d × %d 超出显卡纹理上限（单边最大 %d 像素），无法显示。",
+                   w, h, maxDim);
+        MessageBoxW(g.hwnd, msg, L"LiteView", MB_OK | MB_ICONWARNING);
+        return false;
+    }
+
     if (g.bmp) DeleteObject(g.bmp);
     g.mips.Clear();
     g.bmp = bmp;
@@ -473,7 +487,6 @@ static bool LoadImage(const std::wstring& path, bool refit = true)
         ds.dsBm.bmBits) {
         g.mips.Build(ds.dsBm.bmBits, w, h, ds.dsBm.bmWidthBytes);
     }
-    g_renderer.WaitReady();
     if (g_renderer.SetImage(g.mips)) {
         g.mips.Clear();
         DeleteObject(g.bmp);
@@ -802,6 +815,53 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
+// ---------- 帧时间基准（仅测试用，由环境变量开启） ----------
+
+static void WriteBenchReport(const std::vector<BenchSample>& samples)
+{
+    wchar_t path[MAX_PATH] = {};
+    DWORD n = GetEnvironmentVariableW(L"LITEVIEW_BENCH_OUT", path, MAX_PATH);
+    std::wstring out;
+    if (n > 0 && n < MAX_PATH) {
+        out = path;
+    } else {
+        wchar_t tmp[MAX_PATH] = {};
+        DWORD m = GetTempPathW(MAX_PATH, tmp);
+        if (m == 0 || m >= MAX_PATH) return;
+        out = std::wstring(tmp, m) + L"liteview_bench.json";
+    }
+
+    FILE* f = _wfopen(out.c_str(), L"wb");
+    if (!f) return;
+    std::fprintf(f, "{\n  \"image\": [%d, %d],\n  \"samples\": [\n", g.w, g.h);
+    for (size_t i = 0; i < samples.size(); ++i) {
+        std::fprintf(f, "    {\"client\": [%d, %d], \"mode\": \"%s\", \"ms\": %.3f}%s\n",
+                     samples[i].clientW, samples[i].clientH,
+                     samples[i].sharpen ? "sharp" : "smooth", samples[i].ms,
+                     i + 1 < samples.size() ? "," : "");
+    }
+    std::fprintf(f, "  ]\n}\n");
+    std::fclose(f);
+}
+
+// 返回 true 表示基准已完成且要求直接退出
+static bool MaybeRunBench()
+{
+    wchar_t on[8] = {};
+    if (GetEnvironmentVariableW(L"LITEVIEW_BENCH", on, 8) == 0 || on[0] == L'0') {
+        return false;
+    }
+    if (g.w <= 0) return false;
+
+    std::vector<BenchSample> samples;
+    if (!g_renderer.Bench(g.w, g.h, 24, &samples) || samples.empty()) return false;
+    WriteBenchReport(samples);
+
+    wchar_t quit[8] = {};
+    return GetEnvironmentVariableW(L"LITEVIEW_BENCH_EXIT", quit, 8) > 0 &&
+           quit[0] != L'0';
+}
+
 int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int)
 {
     HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -864,6 +924,14 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int)
 
     // 先渲染一帧再显示窗口，避免窗口出现后空白等首帧
     RenderFrame();
+
+    const bool benchQuit = MaybeRunBench();
+    if (benchQuit) {
+        DestroyWindow(hwnd);
+        if (SUCCEEDED(co)) CoUninitialize();
+        return 0;
+    }
+
     ShowWindow(hwnd, SW_SHOWNORMAL);
     UpdateWindow(hwnd);
 

@@ -20,6 +20,8 @@ public:
     int Width() const { return w; }
     int Height() const { return h; }
     int LevelCount() const { return 1 + static_cast<int>(levels.size()); }
+    // 源图是否有非 255 的 alpha；用于跳过不透明图的混合与清屏
+    bool HasAlpha() const { return alpha; }
 
     bool GetLevel(int level, const uint32_t** outPixels, int* outWidth, int* outHeight,
                   int* outStridePx) const;
@@ -29,5 +31,6 @@ private:
     int w = 0;
     int h = 0;
     int stridePx = 0;
+    bool alpha = false;
     std::vector<MipLevel> levels;
 };

@@ -21,6 +21,7 @@ void MipChain::Clear()
     pixels = nullptr;
     w = h = 0;
     stridePx = 0;
+    alpha = false;
     levels.clear();
 }
 
@@ -57,7 +58,15 @@ bool MipChain::Build(const void* bgra, int width, int height, int strideBytes)
             for (int x = 0; x < nw; ++x) {
                 const int x0 = x * 2;
                 const int x1 = std::min(x0 + 1, cw - 1);
-                dst[x] = Avg4(row0[x0], row0[x1], row1[x0], row1[x1]);
+                const uint32_t p00 = row0[x0];
+                const uint32_t p01 = row0[x1];
+                const uint32_t p10 = row1[x0];
+                const uint32_t p11 = row1[x1];
+                dst[x] = Avg4(p00, p01, p10, p11);
+                // 这一层正好读到全部源像素，顺手判掉不透明图（省一次整幅遍历）
+                if (!alpha && ((p00 | p01 | p10 | p11) & 0xFF000000u) != 0xFF000000u) {
+                    alpha = true;
+                }
             }
         }
 
@@ -66,6 +75,19 @@ bool MipChain::Build(const void* bgra, int width, int height, int strideBytes)
         ch = nh;
         src = levels.back().px.data();
         srcStride = nw;
+    }
+
+    // 太小、没生成 mip 的图：直接扫 level 0
+    if (levels.empty()) {
+        for (int y = 0; y < h && !alpha; ++y) {
+            const uint32_t* row = pixels + static_cast<size_t>(y) * stridePx;
+            for (int x = 0; x < w; ++x) {
+                if ((row[x] & 0xFF000000u) != 0xFF000000u) {
+                    alpha = true;
+                    break;
+                }
+            }
+        }
     }
     return true;
 }

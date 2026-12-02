@@ -62,9 +62,11 @@ int main(int argc, char** argv)
 
     ID3DBlob* vs = nullptr;
     ID3DBlob* smooth = nullptr;
+    ID3DBlob* exact = nullptr;
     ID3DBlob* sharp = nullptr;
     if (!Compile(src, "VSMain", "vs_4_0", &vs) ||
         !Compile(src, "PSSmooth", "ps_4_0", &smooth) ||
+        !Compile(src, "PSExact", "ps_4_0", &exact) ||
         !Compile(src, "PSSharp", "ps_4_0", &sharp)) {
         return 1;
     }
@@ -77,11 +79,13 @@ int main(int argc, char** argv)
     fprintf(f, "#pragma once\n\n// 由 tools/gen_shaders.cpp 从 src/shaders.hlsl 生成，勿手改。\n\n");
     WriteArray(f, "kShaderVS", vs);
     WriteArray(f, "kShaderSmooth", smooth);
+    WriteArray(f, "kShaderExact", exact);
     WriteArray(f, "kShaderSharp", sharp);
     fclose(f);
 
     vs->Release();
     smooth->Release();
+    exact->Release();
     sharp->Release();
     return 0;
 }
