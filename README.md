@@ -1,38 +1,59 @@
 # LiteView — 极简 Windows 看图器
 
-只用 Win32 API，单文件绿色 exe，目标是「JPEGView 级别的启动速度和内存占用 + 图形化设置 + 窗口置顶」。
+只用 Win32 API，单文件绿色 exe。目标：JPEGView 级别的启动速度与内存占用，外加窗口置顶与零依赖分发；图形化设置仍在规划中。
 
-## 当前状态
+## 当前状态（1.1.1）
 
-开发环境已在云主机就绪，并跑通一个可运行的最小原型（约 360 KB 单文件 exe）：
-WIC 解码 + GDI 渲染 + 窗口置顶 + 拖拽打开 + 全屏。
+约 360 KB 单文件 exe（371,200 字节），Win32 + WIC + GDI，静态链接 CRT，不依赖任何第三方 DLL。已实现：
 
-## 开发环境
+- WIC 解码：JPG / PNG / BMP / GIF / TIFF / ICO / WDP / JXR（WebP、HEIC、AVIF、JXL 需系统已装对应扩展）
+- EXIF 方向自动校正
+- 缩放：滚轮自由缩放（光标锚点）、Shift + 滚轮档位缩放、适应窗口 / 原始大小
+- 浏览：同目录上一张 / 下一张（自然排序），拖入文件或文件夹打开
+- 视图：全屏、窗口置顶、左键拖动平移、深色背景
+- 图片信息对话框（路径 / 尺寸 / 格式 / 文件大小）
+- 文件关联登记与一键还原（仅写 HKCU，无需管理员权限）
 
-| 组件 | 版本 | 用途 |
+## 构建依赖
+
+| 组件 | 要求 | 用途 |
 |------|------|------|
-| Ubuntu | 22.04.5 LTS (2C / 3.9G) | 编译机 |
-| mingw-w64 GCC | 10.3.0 (x86_64-w64-mingw32) | 交叉编译出 Windows x64 程序 |
-| CMake | 3.22.1 | 构建 |
-| Ninja | 1.10.1 | 构建后端 |
-| Wine | 6.0.3 + Xvfb | 在云端直接运行 exe、截图验证 |
+| CMake | ≥ 3.20 | 构建 |
+| mingw-w64 GCC | 支持 C++17（`x86_64-w64-mingw32`） | 交叉编译 Windows x64 程序 |
+| Ninja | 任意版本 | `build.sh` 的构建后端 |
+| Wine + Xvfb | 可选 | 云端运行 exe、截图验证 |
 
-Windows SDK 头/库（wincodec.h、gdiplus.h、d2d1.h、libwindowscodecs.a 等）随 mingw-w64 提供，无需装 Visual Studio。
+已在 Ubuntu 22.04 上验证（mingw-w64 GCC 10.3 / 13）。Windows SDK 头/库（wincodec.h、gdiplus.h、d2d1.h、libwindowscodecs.a 等）随 mingw-w64 提供，无需装 Visual Studio。
+
+新实例可先跑 `./setup_env.sh` 恢复交叉编译器与 Wine/Xvfb，CMake 与 Ninja 需系统已装。
 
 ## 构建
 
 ```bash
 ./build.sh
-# 产物：build/LiteView.exe
+# 产物：build/LiteView.exe、build/LiteViewSelfTest.exe
 ```
 
 ## 运行
 
 ```
-LiteView.exe <图片路径>
+LiteView.exe [图片路径]
 ```
 
-快捷键：`T` 切换窗口置顶 · `F` 全屏 · `ESC` 退出 · 支持把文件拖进窗口打开。
+不带参数时打开一个最小尺寸的空窗口，可把图片或文件夹拖进去；打开文件夹时取其中第一张图。
+
+| 输入 | 行为 |
+|---|---|
+| 滚轮 | 以光标为锚点缩放，每格 1.25×，范围 10%~1600% |
+| Shift + 滚轮 | 按 12.5 / 25 / 50 / 100 / 200 / 300 / 400 / 800 / 1600% 档位缩放 |
+| 左键拖动 | 平移图像（图像超出窗口时） |
+| ← / → | 同目录上一张 / 下一张 |
+| 空格 | 按当前图重算窗口尺寸并适应窗口 |
+| F11 | 全屏 / 退出全屏 |
+| F12 | 窗口置顶开关 |
+| ESC | 退出全屏；非全屏时关闭程序 |
+| 右键 | 菜单：置顶 / 全屏 / 上一张 / 下一张 / 适应窗口 / 原始大小 / 图片信息 / 设为默认看图程序 |
+| 拖入文件或文件夹 | 打开并重算窗口；文件夹取其中第一张 |
 
 ## 云端自测
 
@@ -40,13 +61,17 @@ LiteView.exe <图片路径>
 ./test_wine.sh          # 跑解码自检 + 启动 GUI 截图
 ```
 
-自检工具是 `build/LiteViewSelfTest.exe`，会打印每个格式的解码结果，便于回归。
+自检工具是 `build/LiteViewSelfTest.exe`，对每个图打印一行 `decode <路径>: OK/FAILED  <宽>x<高>  alpha=<0|1>`。`test_wine.sh` 读取 `/tmp/testimg/` 下的样图，缺失的文件会自动跳过。
 
 ## 已知限制
 
-1. **WebP / HEIC / AVIF 依赖系统编码扩展**：WIC 是系统级解码框架，Win10/11 需装商店的「WebP 图像扩展」「HEIF 图像扩展」（Win11 通常预装）。Wine 的内置 WIC 没有 WebP 解码器，所以云端自测这一项会失败，不代表真机失败。
-2. 渲染暂无 Alpha 混合，PNG 透明区域目前铺底色；下一步接 `AlphaBlend` 或 Direct2D。
-3. 目前只有单图查看，翻页、缩放、缩略图、设置面板尚未实现。
+1. **WebP / HEIC / AVIF / JXL 依赖系统编码扩展**：WIC 是系统级解码框架，Win10/11 需装商店的「WebP 图像扩展」「HEIF 图像扩展」（Win11 通常预装）。这些格式不进文件关联登记，避免设成默认却打不开。Wine 的内置 WIC 没有 WebP 解码器，所以云端自测这一项会失败，不代表真机失败。
+2. 渲染暂无 Alpha 混合：32bpp 图的透明区域显示为黑色，下一步接 `AlphaBlend` 或 Direct2D。
+3. 动图（GIF / APNG / WebP）只显示首帧。
+4. 单张图解码上限为 32767 边长 / 2.68 亿像素，超出直接拒绝打开。
+5. 打开失败不弹提示：启动时失败留空窗口，切图或拖入失败停留在原图。
+6. 尚无缩略图条、设置面板、配置持久化与像素网格。
+7. 未做数字签名，首次运行可能触发 SmartScreen 提示。
 
 ## 杀软误报处理
 
@@ -70,12 +95,17 @@ LiteView/
 ├── res/LiteView.rc                   # 图标 / 版本信息 / 清单
 ├── res/LiteView.manifest
 ├── res/app.ico
-├── src/main.cpp                      # 窗口、渲染、置顶、快捷键
+├── res/icon.png
+├── src/main.cpp                      # 窗口、渲染、快捷键、右键菜单
+├── src/assoc.cpp|.h                  # 文件关联登记与还原
 ├── src/image_loader.cpp|.h           # WIC 解码 -> DIB Section
 ├── src/selftest.cpp                  # 命令行解码自检
 ├── build.sh
-├── test_wine.sh
-└── LICENSE                           # MIT
+├── setup_env.sh                      # 新实例环境恢复
+├── test_wine.sh                      # Wine 下解码自测 + GUI 截图
+├── SPEC-frontend.md                  # 行为规范
+├── LICENSE                           # MIT
+└── .gitignore
 ```
 
 ## 变更记录
@@ -125,6 +155,7 @@ LiteView/
 - 首次 GitHub 发布，采用 MIT 许可证
 - 统一版本号：CMake / VERSIONINFO / 应用清单均为 1.1.1
 - 版本资源补上许可证与项目主页信息
+- 文档与实现对齐：更正快捷键、已知限制、窗口与缩放行为描述
 
 ## 许可证
 
