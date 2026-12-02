@@ -12,13 +12,15 @@
 
 #include "image_loader.h"
 #include "assoc.h"
+#include "resample.h"
 
 static const wchar_t* kClass = L"LiteViewWindow";
 
-// 缩放上限 16 倍：一个源像素占 16x16 屏幕像素，再大没有信息增量
+// 缩放上限 256 倍：1x1 图在最小窗口（256px）下刚好铺满
 static const double kMinScale = 0.10;
-static const double kMaxScale = 16.0;
-static const double kLadder[] = { 0.125, 0.25, 0.5, 1.0, 2.0, 3.0, 4.0, 8.0, 16.0 };
+static const double kMaxScale = 256.0;
+static const double kLadder[] = { 0.125, 0.25, 0.5, 1.0, 2.0, 3.0, 4.0, 8.0, 16.0,
+                                  32.0, 64.0, 128.0, 256.0 };
 static const int kLadderCount = static_cast<int>(sizeof(kLadder) / sizeof(kLadder[0]));
 static const int kMinClientPx = 256;
 
@@ -30,6 +32,7 @@ static const UINT kIdActual = 5;
 static const UINT kIdInfo = 6;
 static const UINT kIdAssoc = 8;
 static const UINT kIdFullscreen = 7;
+static const UINT kIdSharp = 9;
 
 static const int IDD_INFO = 101;
 static const int IDC_INFO_TEXT = 1001;
@@ -44,6 +47,8 @@ struct Viewer {
     POINT dragPt = {};
     bool topmost = false;
     bool fullscreen = false;
+    bool sharpen = false;
+    MipChain mips;
     LONG savedStyle = 0;
     RECT savedRect = {};
     std::wstring dir;
@@ -142,7 +147,7 @@ static void RecalcFit()
     if (rc.right <= 0 || rc.bottom <= 0) return;
     double s = std::min(static_cast<double>(rc.right) / g.w,
                         static_cast<double>(rc.bottom) / g.h);
-    g.scale = s;
+    g.scale = std::min(s, kMaxScale);
     g.fit = true;
     CenterOffsets();
 }
@@ -455,9 +460,17 @@ static bool LoadImage(const std::wstring& path)
     if (!LoadImageFromFile(path.c_str(), &bmp, &w, &h, nullptr)) return false;
 
     if (g.bmp) DeleteObject(g.bmp);
+    g.mips.Clear();
     g.bmp = bmp;
     g.w = w;
     g.h = h;
+
+    // 直接引用 DIB 像素建 mip 链，缩小重采样时避免逐帧做大半径卷积
+    DIBSECTION ds = {};
+    if (GetObjectW(bmp, static_cast<int>(sizeof(ds)), &ds) == static_cast<int>(sizeof(ds)) &&
+        ds.dsBm.bmBits) {
+        g.mips.Build(ds.dsBm.bmBits, w, h, ds.dsBm.bmWidthBytes);
+    }
 
     RecalcFit();
     UpdateTitle();
@@ -592,38 +605,44 @@ static void Render(HDC hdc, const RECT* dirty)
     FillRect(mem, &d, s_bg);
 
     if (g.bmp && g.w > 0 && g.h > 0) {
-        int dw = static_cast<int>(lround(g.w * g.scale));
-        int dh = static_cast<int>(lround(g.h * g.scale));
-        int dx = g.offX, dy = g.offY;
+        const int dw = static_cast<int>(lround(g.w * g.scale));
+        const int dh = static_cast<int>(lround(g.h * g.scale));
+        const int dx = g.offX;
+        const int dy = g.offY;
 
-        RECT img = { dx, dy, dx + dw, dy + dh };
-        RECT vis;
-        IntersectRect(&vis, &img, &d);
-        if (!IsRectEmpty(&vis)) {
-            double s = g.scale;
-            int sx = static_cast<int>((vis.left - dx) / s);
-            int sy = static_cast<int>((vis.top - dy) / s);
-            int sw = static_cast<int>(ceil((vis.right - vis.left) / s));
-            int sh = static_cast<int>(ceil((vis.bottom - vis.top) / s));
-            if (sx < 0) sx = 0;
-            if (sy < 0) sy = 0;
-            if (sx + sw > g.w) sw = g.w - sx;
-            if (sy + sh > g.h) sh = g.h - sy;
+        if (!g.sharpen && g.mips.Valid()) {
+            DrawImageSmooth(mem, g.mips, dx, dy, dw, dh, d);
+        } else {
+            RECT img = { dx, dy, dx + dw, dy + dh };
+            RECT vis;
+            IntersectRect(&vis, &img, &d);
+            if (!IsRectEmpty(&vis)) {
+                double s = g.scale;
+                int sx = static_cast<int>((vis.left - dx) / s);
+                int sy = static_cast<int>((vis.top - dy) / s);
+                int sw = static_cast<int>(ceil((vis.right - vis.left) / s));
+                int sh = static_cast<int>(ceil((vis.bottom - vis.top) / s));
+                if (sx < 0) sx = 0;
+                if (sy < 0) sy = 0;
+                if (sx + sw > g.w) sw = g.w - sx;
+                if (sy + sh > g.h) sh = g.h - sy;
 
-            if (sw > 0 && sh > 0) {
-                HDC src = CreateCompatibleDC(mem);
-                HGDIOBJ old = SelectObject(src, g.bmp);
-                if (s < 1.0) {
-                    SetStretchBltMode(mem, HALFTONE);
-                    SetBrushOrgEx(mem, 0, 0, nullptr);
-                } else {
-                    // COLORONCOLOR 即最近邻：放大时像素保持实心方块
-                    SetStretchBltMode(mem, COLORONCOLOR);
+                if (sw > 0 && sh > 0) {
+                    HDC src = CreateCompatibleDC(mem);
+                    HGDIOBJ old = SelectObject(src, g.bmp);
+                    if (g.sharpen) {
+                        // 锐化：最近邻，每个源像素保持实心方块
+                        SetStretchBltMode(mem, COLORONCOLOR);
+                    } else {
+                        // mip 链不可用时的兜底平滑
+                        SetStretchBltMode(mem, HALFTONE);
+                        SetBrushOrgEx(mem, 0, 0, nullptr);
+                    }
+                    StretchBlt(mem, vis.left, vis.top, vis.right - vis.left, vis.bottom - vis.top,
+                               src, sx, sy, sw, sh, SRCCOPY);
+                    SelectObject(src, old);
+                    DeleteDC(src);
                 }
-                StretchBlt(mem, vis.left, vis.top, vis.right - vis.left, vis.bottom - vis.top,
-                           src, sx, sy, sw, sh, SRCCOPY);
-                SelectObject(src, old);
-                DeleteDC(src);
             }
         }
     }
@@ -643,6 +662,7 @@ static void ShowContextMenu(HWND hwnd)
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING | (g.topmost ? MF_CHECKED : 0), kIdTopmost, L"置顶");
     AppendMenuW(menu, MF_STRING | (g.fullscreen ? MF_CHECKED : 0), kIdFullscreen, L"全屏");
+    AppendMenuW(menu, MF_STRING | (g.sharpen ? MF_CHECKED : 0), kIdSharp, L"锐化");
     AppendMenuW(menu, MF_STRING, kIdPrev, L"上一张");
     AppendMenuW(menu, MF_STRING, kIdNext, L"下一张");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -665,6 +685,10 @@ static void ShowContextMenu(HWND hwnd)
     switch (cmd) {
     case kIdTopmost: ToggleTopmost(); break;
     case kIdFullscreen: ToggleFullscreen(); break;
+    case kIdSharp:
+        g.sharpen = !g.sharpen;
+        InvalidateRect(hwnd, nullptr, FALSE);
+        break;
     case kIdPrev:    Step(-1); break;
     case kIdNext:    Step(1); break;
     case kIdFit:

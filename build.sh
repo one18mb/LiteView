@@ -1,13 +1,37 @@
 #!/usr/bin/env bash
+# 直接用 mingw-w64 编译，不依赖 CMake / Ninja / Wine。
+# 用法：./build.sh          构建 GUI 与自检程序
+#       ./build.sh clean    清理 build/
 set -euo pipefail
 cd "$(dirname "$0")"
 
-cmake -S . -B build -G Ninja \
-      -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-toolchain.cmake \
-      -DCMAKE_BUILD_TYPE=Release
+CXX="${CXX:-x86_64-w64-mingw32-g++}"
+RC="${RC:-x86_64-w64-mingw32-windres}"
+OUT=build
 
-cmake --build build
+if [ "${1:-}" = "clean" ]; then
+    rm -rf "$OUT"
+    echo "已清理 $OUT"
+    exit 0
+fi
 
-echo
-ls -lh build/LiteView.exe
-file build/LiteView.exe
+CXXFLAGS=(-std=c++17 -O2 -Wall -Wextra -DUNICODE -D_UNICODE)
+LDFLAGS=(-static -static-libgcc -static-libstdc++ -s
+         -Wl,--nxcompat -Wl,--dynamicbase -Wl,--high-entropy-va)
+
+mkdir -p "$OUT"
+
+"$RC" -I res -I/usr/x86_64-w64-mingw32/include --codepage=65001 \
+      res/LiteView.rc -O coff -o "$OUT/LiteView.res.o"
+
+"$CXX" "${CXXFLAGS[@]}" \
+    src/main.cpp src/image_loader.cpp src/assoc.cpp src/resample.cpp \
+    "$OUT/LiteView.res.o" \
+    -o "$OUT/LiteView.exe" -mwindows "${LDFLAGS[@]}" \
+    -luser32 -lgdi32 -lole32 -lshell32 -lshlwapi -ladvapi32
+
+"$CXX" "${CXXFLAGS[@]}" src/selftest.cpp src/image_loader.cpp \
+    -o "$OUT/LiteViewSelfTest.exe" "${LDFLAGS[@]}" \
+    -luser32 -lgdi32 -lole32 -lpsapi
+
+ls -lh "$OUT"/*.exe

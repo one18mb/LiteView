@@ -2,13 +2,14 @@
 
 只用 Win32 API，单文件绿色 exe。目标：JPEGView 级别的启动速度与内存占用，外加窗口置顶与零依赖分发；图形化设置仍在规划中。
 
-## 当前状态（1.1.1）
+## 当前状态（1.2.0）
 
-约 360 KB 单文件 exe（371,200 字节），Win32 + WIC + GDI，静态链接 CRT，不依赖任何第三方 DLL。已实现：
+约 374 KB 单文件 exe（382,976 字节），Win32 + WIC + GDI，静态链接 CRT，不依赖任何第三方 DLL。已实现：
 
 - WIC 解码：JPG / PNG / BMP / GIF / TIFF / ICO / WDP / JXR（WebP、HEIC、AVIF、JXL 需系统已装对应扩展）
 - EXIF 方向自动校正
 - 缩放：滚轮自由缩放（光标锚点）、Shift + 滚轮档位缩放、适应窗口 / 原始大小
+- 重采样：默认 Lanczos3（缩小）+ Catmull-Rom（放大），右键「锐化」切到全倍率最近邻
 - 浏览：同目录上一张 / 下一张（自然排序），拖入文件或文件夹打开
 - 视图：全屏、窗口置顶、左键拖动平移、深色背景
 - 图片信息对话框（路径 / 尺寸 / 格式 / 文件大小）
@@ -18,20 +19,21 @@
 
 | 组件 | 要求 | 用途 |
 |------|------|------|
-| CMake | ≥ 3.20 | 构建 |
+| WSL2 | 可选，仅用于 Linux 侧编译 | 交叉编译宿主 |
 | mingw-w64 GCC | 支持 C++17（`x86_64-w64-mingw32`） | 交叉编译 Windows x64 程序 |
-| Ninja | 任意版本 | `build.sh` 的构建后端 |
-| Wine + Xvfb | 可选 | 云端运行 exe、截图验证 |
+| Windows PowerShell | 5.1+（Win10/11 自带） | 原生运行、截图、性能测试 |
 
-已在 Ubuntu 22.04 上验证（mingw-w64 GCC 10.3 / 13）。Windows SDK 头/库（wincodec.h、gdiplus.h、d2d1.h、libwindowscodecs.a 等）随 mingw-w64 提供，无需装 Visual Studio。
+构建直接在 WSL 里调用 mingw，不依赖 CMake、Ninja 或 Wine。Windows SDK 头/库（wincodec.h、libwindowscodecs.a 等）随 mingw-w64 提供，无需装 Visual Studio。
 
-新实例可先跑 `./setup_env.sh` 恢复交叉编译器与 Wine/Xvfb，CMake 与 Ninja 需系统已装。
+已在 WSL2（Ubuntu 26.04，mingw-w64 GCC 13）验证。测试通过 WSL interop 调用 Windows 原生 exe，用的是宿主真实的 WIC 编解码器与 DPI 环境。
+
+新实例先跑 `./setup_env.sh` 安装 mingw-w64；`./test.sh` 需要 `powershell.exe` 可达（WSL interop 默认开启）。
 
 ## 构建
 
 ```bash
-./build.sh
-# 产物：build/LiteView.exe、build/LiteViewSelfTest.exe
+./build.sh          # 产物：build/LiteView.exe、build/LiteViewSelfTest.exe
+./build.sh clean    # 清理 build/
 ```
 
 ## 运行
@@ -44,28 +46,37 @@ LiteView.exe [图片路径]
 
 | 输入 | 行为 |
 |---|---|
-| 滚轮 | 以光标为锚点缩放，每格 1.25×，范围 10%~1600% |
-| Shift + 滚轮 | 按 12.5 / 25 / 50 / 100 / 200 / 300 / 400 / 800 / 1600% 档位缩放 |
+| 滚轮 | 以光标为锚点缩放，每格 1.25×，范围 10%~25600% |
+| Shift + 滚轮 | 按 12.5 / 25 / 50 / 100 / 200 / 300 / 400 / 800 / 1600 / 3200 / 6400 / 12800 / 25600% 档位缩放 |
 | 左键拖动 | 平移图像（图像超出窗口时） |
 | ← / → | 同目录上一张 / 下一张 |
 | 空格 | 按当前图重算窗口尺寸并适应窗口 |
 | F11 | 全屏 / 退出全屏 |
 | F12 | 窗口置顶开关 |
 | ESC | 退出全屏；非全屏时关闭程序 |
-| 右键 | 菜单：置顶 / 全屏 / 上一张 / 下一张 / 适应窗口 / 原始大小 / 图片信息 / 设为默认看图程序 |
+| 右键 | 菜单：置顶 / 全屏 / 锐化 / 上一张 / 下一张 / 适应窗口 / 原始大小 / 图片信息 / 设为默认看图程序 |
 | 拖入文件或文件夹 | 打开并重算窗口；文件夹取其中第一张 |
 
-## 云端自测
+缩放上限 256 倍（1×1 图在最小窗口里刚好铺满）。默认重采样为 Lanczos3（缩小）+ Catmull-Rom（放大）；右键勾选「锐化」后，所有倍率改为最近邻。
+
+## 原生测试（WSL → Windows）
 
 ```bash
-./test_wine.sh          # 跑解码自检 + 启动 GUI 截图
+./test.sh                    # 壁纸 + 临时 PNG：解码自检 + 启动 GUI
+./test.sh path/to/a.webp     # 指定图片
+./test.sh --no-gui           # 只跑命令行解码自检
 ```
 
-自检工具是 `build/LiteViewSelfTest.exe`，对每个图打印一行 `decode <路径>: OK/FAILED  <宽>x<高>  alpha=<0|1>`。`test_wine.sh` 读取 `/tmp/testimg/` 下的样图，缺失的文件会自动跳过。
+`test.sh` 只是入口，逻辑在 `tools/test.ps1`：先把 exe 复制到 Windows 临时目录（避免 9p 影响计时），用 `LiteViewSelfTest.exe` 逐张解码，再原生启动 GUI，记录启动耗时与工作集，用 `PrintWindow` 截图（不受其他窗口遮挡），最后输出：
+
+- `build/test/window.png` — 窗口截图
+- `build/test/report.json` — 每张图的解码结果、启动毫秒数、内存占用
+
+自检输出形如 `decode <路径>: OK/FAILED  <宽>x<高>  alpha=<0|1>`。
 
 ## 已知限制
 
-1. **WebP / HEIC / AVIF / JXL 依赖系统编码扩展**：WIC 是系统级解码框架，Win10/11 需装商店的「WebP 图像扩展」「HEIF 图像扩展」（Win11 通常预装）。这些格式不进文件关联登记，避免设成默认却打不开。Wine 的内置 WIC 没有 WebP 解码器，所以云端自测这一项会失败，不代表真机失败。
+1. **WebP / HEIC / AVIF / JXL 依赖系统编码扩展**：WIC 是系统级解码框架，Win10/11 需装商店的「WebP 图像扩展」「HEIF 图像扩展」（Win11 通常预装）。这些格式不进文件关联登记，避免设成默认却打不开。测试用的是宿主 Windows 的 WIC，没装扩展时对应格式的解码自检会失败。
 2. 渲染暂无 Alpha 混合：32bpp 图的透明区域显示为黑色，下一步接 `AlphaBlend` 或 Direct2D。
 3. 动图（GIF / APNG / WebP）只显示首帧。
 4. 单张图解码上限为 32767 边长 / 2.68 亿像素，超出直接拒绝打开。
@@ -90,8 +101,6 @@ LiteView.exe [图片路径]
 
 ```
 LiteView/
-├── CMakeLists.txt
-├── cmake/mingw-w64-toolchain.cmake   # 交叉编译工具链定义
 ├── res/LiteView.rc                   # 图标 / 版本信息 / 清单
 ├── res/LiteView.manifest
 ├── res/app.ico
@@ -100,9 +109,10 @@ LiteView/
 ├── src/assoc.cpp|.h                  # 文件关联登记与还原
 ├── src/image_loader.cpp|.h           # WIC 解码 -> DIB Section
 ├── src/selftest.cpp                  # 命令行解码自检
-├── build.sh
-├── setup_env.sh                      # 新实例环境恢复
-├── test_wine.sh                      # Wine 下解码自测 + GUI 截图
+├── tools/test.ps1                    # 原生测试：解码、启动计时、截图、报告
+├── build.sh                          # mingw 直编，无 CMake / Ninja
+├── test.sh                           # WSL 入口，拉起 tools/test.ps1
+├── setup_env.sh                      # 安装 mingw-w64
 ├── SPEC-frontend.md                  # 行为规范
 ├── LICENSE                           # MIT
 └── .gitignore
@@ -156,6 +166,13 @@ LiteView/
 - 统一版本号：CMake / VERSIONINFO / 应用清单均为 1.1.1
 - 版本资源补上许可证与项目主页信息
 - 文档与实现对齐：更正快捷键、已知限制、窗口与缩放行为描述
+
+### 1.2.0
+- 开发脚手架重做：移除 CMake / Ninja / Wine，改为 mingw 直编 + PowerShell 原生测试
+- 测试在 Windows 侧原生运行，覆盖解码自检、启动耗时、工作集与窗口截图
+- 缩放上限由 16 倍提升到 256 倍，Shift + 滚轮档位同步扩展到 25600%
+- 新增 Lanczos3（缩小）/ Catmull-Rom（放大）重采样与 mip 链，默认平滑显示
+- 右键新增「锐化」勾选项，开启后全倍率使用最近邻
 
 ## 许可证
 
