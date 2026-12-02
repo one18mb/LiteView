@@ -195,7 +195,7 @@ static void LadderStep(int dir, POINT anchor)
 
 static void FitWindowToImage()
 {
-    if (!g.bmp || g.w <= 0 || g.h <= 0) return;
+    if (g.w <= 0 || g.h <= 0) return;
 
     if (g.fullscreen) {
         RecalcFit();
@@ -455,7 +455,7 @@ static void BuildList(const std::wstring& fullPath)
     }
 }
 
-static bool LoadImage(const std::wstring& path)
+static bool LoadImage(const std::wstring& path, bool refit = true)
 {
     HBITMAP bmp = nullptr;
     int w = 0, h = 0;
@@ -467,19 +467,30 @@ static bool LoadImage(const std::wstring& path)
     g.w = w;
     g.h = h;
 
-    // 直接引用 DIB 像素建 mip 链，缩小重采样时避免逐帧做大半径卷积
+    // 直接引用 DIB 像素建 mip 链，上传后即可释放 CPU 副本
     DIBSECTION ds = {};
     if (GetObjectW(bmp, static_cast<int>(sizeof(ds)), &ds) == static_cast<int>(sizeof(ds)) &&
         ds.dsBm.bmBits) {
         g.mips.Build(ds.dsBm.bmBits, w, h, ds.dsBm.bmWidthBytes);
     }
     g_renderer.WaitReady();
-    g_renderer.SetImage(g.mips);
+    if (g_renderer.SetImage(g.mips)) {
+        g.mips.Clear();
+        DeleteObject(g.bmp);
+        g.bmp = nullptr;
+    }
 
-    RecalcFit();
+    if (refit) RecalcFit();
     UpdateTitle();
     InvalidateRect(g.hwnd, nullptr, FALSE);
     return true;
+}
+
+static void ReloadAfterDeviceLoss()
+{
+    if (g.w <= 0) return;
+    std::wstring path = CurrentPath();
+    if (!path.empty()) LoadImage(path, false);
 }
 
 static void OpenPath(const std::wstring& path)
@@ -571,7 +582,9 @@ static void RenderFrame()
     v.offX = g.offX;
     v.offY = g.offY;
     v.sharpen = g.sharpen;
-    g_renderer.Draw(v);
+    if (!g_renderer.Draw(v)) {
+        ReloadAfterDeviceLoss();
+    }
 }
 
 // ---------- 右键菜单 ----------
@@ -686,7 +699,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     }
 
     case WM_MOUSEWHEEL: {
-        if (!g.bmp) return 0;
+        if (g.w <= 0) return 0;
         POINT pt;
         pt.x = GET_X_LPARAM(lp);
         pt.y = GET_Y_LPARAM(lp);
@@ -705,7 +718,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     }
 
     case WM_LBUTTONDOWN:
-        if (!g.bmp) return 0;
+        if (g.w <= 0) return 0;
         SetCapture(hwnd);
         SetCursor(LoadCursorW(nullptr, IDC_SIZEALL));
         g.drag = true;

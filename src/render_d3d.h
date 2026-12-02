@@ -28,7 +28,8 @@ public:
 
     bool Resize(int width, int height);
     bool SetImage(const MipChain& mips);
-    void Draw(const ViewState& view);
+    // 返回 false 表示设备丢失且已重建，调用方需重新提供图像。
+    bool Draw(const ViewState& view);
 
 private:
     struct Impl;

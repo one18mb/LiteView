@@ -39,7 +39,6 @@ struct D3DRenderer::Impl {
     ID3D11Texture2D* tex = nullptr;
     ID3D11ShaderResourceView* srv = nullptr;
 
-    const MipChain* image = nullptr;
     int width = 0;
     int height = 0;
     int texW = 0;
@@ -285,7 +284,6 @@ bool D3DRenderer::SetImage(const MipChain& mips)
 {
     if (!impl_ || !impl_->dev) return false;
     Impl& d = *impl_;
-    d.image = &mips;
     d.ReleaseImage();
     if (!mips.Valid()) return false;
 
@@ -325,15 +323,15 @@ bool D3DRenderer::SetImage(const MipChain& mips)
     return true;
 }
 
-void D3DRenderer::Draw(const ViewState& view)
+bool D3DRenderer::Draw(const ViewState& view)
 {
-    if (!impl_ || !impl_->ready.load() || !impl_->swap) return;
+    if (!impl_ || !impl_->ready.load() || !impl_->swap) return true;
     Impl& d = *impl_;
 
     if (view.clientW != d.width || view.clientH != d.height) {
         Resize(view.clientW, view.clientH);
     }
-    if (!d.rtv || d.width <= 0 || d.height <= 0) return;
+    if (!d.rtv || d.width <= 0 || d.height <= 0) return true;
 
     ID3D11RenderTargetView* rtv = d.rtv;
     d.ctx->OMSetRenderTargets(1, &rtv, nullptr);
@@ -380,16 +378,17 @@ void D3DRenderer::Draw(const ViewState& view)
     HRESULT hr = d.swap->Present(1, 0);
     if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
         Recover();
+        return false;
     }
+    return true;
 }
 
 void D3DRenderer::Recover()
 {
     if (!impl_) return;
     HWND hwnd = impl_->hwnd;
-    const MipChain* image = impl_->image;
 
     Shutdown();
-    if (Init(hwnd) && image) SetImage(*image);
+    Init(hwnd);
     InvalidateRect(hwnd, nullptr, FALSE);
 }

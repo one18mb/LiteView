@@ -133,8 +133,9 @@ if (-not $NoGui) {
         $proc.Refresh()
         $startup = [int]$sw.ElapsedMilliseconds
         $ws = [math]::Round($proc.WorkingSet64 / 1MB, 1)
+        $priv = [math]::Round($proc.PrivateMemorySize64 / 1MB, 1)
         $title = $proc.MainWindowTitle
-        Write-Host ("[ ok ] startup {0} ms | working set {1} MB" -f $startup, $ws)
+        Write-Host ("[ ok ] startup {0} ms | working set {1} MB | private {2} MB" -f $startup, $ws, $priv)
         Write-Host ("       title: {0}" -f $title)
 
         if ($title -eq 'LiteView') {
@@ -199,6 +200,7 @@ public static class LVWin32 {
         $gui = [ordered]@{
             startup_ms     = $startup
             working_set_mb = $ws
+            private_mb     = $priv
             title          = $title
             screenshot     = $shot
             capture        = $method
