@@ -2,6 +2,7 @@
 
 #include <d3d11.h>
 #include <dxgi1_2.h>
+#include <dxgi1_3.h>
 
 #include "shaders_generated.h"
 
@@ -284,21 +285,54 @@ bool D3DRenderer::SetImage(const MipChain& mips)
 {
     if (!impl_ || !impl_->dev) return false;
     Impl& d = *impl_;
-    d.ReleaseImage();
     if (!mips.Valid()) return false;
 
     const int levels = mips.LevelCount();
-    D3D11_TEXTURE2D_DESC td = {};
-    td.Width = static_cast<UINT>(mips.Width());
-    td.Height = static_cast<UINT>(mips.Height());
-    td.MipLevels = static_cast<UINT>(levels);
-    td.ArraySize = 1;
-    td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-    td.SampleDesc.Count = 1;
-    td.Usage = D3D11_USAGE_DEFAULT;
-    td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    const UINT texW = static_cast<UINT>(mips.Width());
+    const UINT texH = static_cast<UINT>(mips.Height());
+    const bool reuse = d.tex && d.texW == static_cast<int>(texW) &&
+                       d.texH == static_cast<int>(texH) && d.mipCount == levels;
 
-    if (FAILED(d.dev->CreateTexture2D(&td, nullptr, &d.tex)) || !d.tex) return false;
+    // 先解绑旧 SRV/RTV 再更新/释放，否则上下文持有的引用会让旧纹理留在驱动里
+    d.ctx->ClearState();
+    d.ctx->Flush();
+
+    if (!reuse) {
+        d.ReleaseImage();
+
+        // 换尺寸后通知 DXGI 回收驱动里闲置的分配，避免每次换图都留在池中
+        IDXGIDevice3* dxgi3 = nullptr;
+        if (SUCCEEDED(d.dev->QueryInterface(IID_IDXGIDevice3,
+                                            reinterpret_cast<void**>(&dxgi3))) && dxgi3) {
+            dxgi3->Trim();
+            dxgi3->Release();
+        }
+
+        D3D11_TEXTURE2D_DESC td = {};
+        td.Width = texW;
+        td.Height = texH;
+        td.MipLevels = static_cast<UINT>(levels);
+        td.ArraySize = 1;
+        td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        td.SampleDesc.Count = 1;
+        td.Usage = D3D11_USAGE_DEFAULT;
+        td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+
+        if (FAILED(d.dev->CreateTexture2D(&td, nullptr, &d.tex)) || !d.tex) return false;
+
+        D3D11_SHADER_RESOURCE_VIEW_DESC sd = {};
+        sd.Format = td.Format;
+        sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+        sd.Texture2D.MipLevels = static_cast<UINT>(levels);
+        if (FAILED(d.dev->CreateShaderResourceView(d.tex, &sd, &d.srv)) || !d.srv) {
+            d.ReleaseImage();
+            return false;
+        }
+
+        d.texW = static_cast<int>(texW);
+        d.texH = static_cast<int>(texH);
+        d.mipCount = levels;
+    }
 
     for (int i = 0; i < levels; ++i) {
         const uint32_t* px = nullptr;
@@ -307,19 +341,6 @@ bool D3DRenderer::SetImage(const MipChain& mips)
         d.ctx->UpdateSubresource(d.tex, static_cast<UINT>(i), nullptr, px,
                                  static_cast<UINT>(stride * 4), 0);
     }
-
-    D3D11_SHADER_RESOURCE_VIEW_DESC sd = {};
-    sd.Format = td.Format;
-    sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-    sd.Texture2D.MipLevels = static_cast<UINT>(levels);
-    if (FAILED(d.dev->CreateShaderResourceView(d.tex, &sd, &d.srv)) || !d.srv) {
-        d.ReleaseImage();
-        return false;
-    }
-
-    d.texW = static_cast<int>(td.Width);
-    d.texH = static_cast<int>(td.Height);
-    d.mipCount = levels;
     return true;
 }
 
