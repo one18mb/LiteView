@@ -13,6 +13,7 @@
 #include "image_loader.h"
 #include "assoc.h"
 #include "resample.h"
+#include "render_d3d.h"
 
 static const wchar_t* kClass = L"LiteViewWindow";
 
@@ -58,6 +59,7 @@ struct Viewer {
 };
 
 static Viewer g;
+static D3DRenderer g_renderer;
 static HINSTANCE g_inst = nullptr;
 static std::wstring g_infoText;
 
@@ -471,6 +473,8 @@ static bool LoadImage(const std::wstring& path)
         ds.dsBm.bmBits) {
         g.mips.Build(ds.dsBm.bmBits, w, h, ds.dsBm.bmWidthBytes);
     }
+    g_renderer.WaitReady();
+    g_renderer.SetImage(g.mips);
 
     RecalcFit();
     UpdateTitle();
@@ -554,105 +558,20 @@ static void ToggleFullscreen()
 
 // ---------- 绘制 ----------
 
-static HDC g_backDC = nullptr;
-static HBITMAP g_backBmp = nullptr;
-static int g_backW = 0, g_backH = 0;
-
-static void EnsureBackBuffer(HWND hwnd, int w, int h)
+static void RenderFrame()
 {
-    if (w <= 0 || h <= 0) return;
-    // 够用且不过大就复用：窗口反复缩放时不至于每像素重建一次
-    if (g_backDC && g_backW >= w && g_backH >= h &&
-        g_backW <= w + w / 2 && g_backH <= h + h / 2) {
-        return;
-    }
-
-    HDC screen = GetDC(hwnd);
-    if (!g_backDC) g_backDC = CreateCompatibleDC(screen);
-    int aw = w + w / 4, ah = h + h / 4;
-    HBITMAP nb = CreateCompatibleBitmap(screen, aw, ah);
-    ReleaseDC(hwnd, screen);
-    if (!nb) {
-        if (g_backDC) { DeleteDC(g_backDC); g_backDC = nullptr; }
-        if (g_backBmp) { DeleteObject(g_backBmp); g_backBmp = nullptr; }
-        g_backW = g_backH = 0;
-        return;
-    }
-    HBITMAP oldBmp = g_backBmp;
-    SelectObject(g_backDC, nb);
-    if (oldBmp) DeleteObject(oldBmp);
-    g_backBmp = nb;
-    g_backW = aw;
-    g_backH = ah;
-}
-
-// dirty 为空表示整窗重绘；拖动时只重绘滚动后露出的条带
-static void Render(HDC hdc, const RECT* dirty)
-{
-    RECT rc;
+    ViewState v;
+    RECT rc = {};
     GetClientRect(g.hwnd, &rc);
-    EnsureBackBuffer(g.hwnd, rc.right, rc.bottom);
-
-    HDC mem = g_backDC ? g_backDC : hdc;
-    RECT d = dirty ? *dirty : rc;
-    if (d.right <= d.left || d.bottom <= d.top) return;
-
-    int saved = SaveDC(mem);
-    IntersectClipRect(mem, d.left, d.top, d.right, d.bottom);
-
-    static HBRUSH s_bg = nullptr;
-    if (!s_bg) s_bg = CreateSolidBrush(RGB(28, 28, 30));
-    FillRect(mem, &d, s_bg);
-
-    if (g.bmp && g.w > 0 && g.h > 0) {
-        const int dw = static_cast<int>(lround(g.w * g.scale));
-        const int dh = static_cast<int>(lround(g.h * g.scale));
-        const int dx = g.offX;
-        const int dy = g.offY;
-
-        if (!g.sharpen && g.mips.Valid()) {
-            DrawImageSmooth(mem, g.mips, dx, dy, dw, dh, d);
-        } else {
-            RECT img = { dx, dy, dx + dw, dy + dh };
-            RECT vis;
-            IntersectRect(&vis, &img, &d);
-            if (!IsRectEmpty(&vis)) {
-                double s = g.scale;
-                int sx = static_cast<int>((vis.left - dx) / s);
-                int sy = static_cast<int>((vis.top - dy) / s);
-                int sw = static_cast<int>(ceil((vis.right - vis.left) / s));
-                int sh = static_cast<int>(ceil((vis.bottom - vis.top) / s));
-                if (sx < 0) sx = 0;
-                if (sy < 0) sy = 0;
-                if (sx + sw > g.w) sw = g.w - sx;
-                if (sy + sh > g.h) sh = g.h - sy;
-
-                if (sw > 0 && sh > 0) {
-                    HDC src = CreateCompatibleDC(mem);
-                    HGDIOBJ old = SelectObject(src, g.bmp);
-                    if (g.sharpen) {
-                        // 锐化：最近邻，每个源像素保持实心方块
-                        SetStretchBltMode(mem, COLORONCOLOR);
-                    } else {
-                        // mip 链不可用时的兜底平滑
-                        SetStretchBltMode(mem, HALFTONE);
-                        SetBrushOrgEx(mem, 0, 0, nullptr);
-                    }
-                    StretchBlt(mem, vis.left, vis.top, vis.right - vis.left, vis.bottom - vis.top,
-                               src, sx, sy, sw, sh, SRCCOPY);
-                    SelectObject(src, old);
-                    DeleteDC(src);
-                }
-            }
-        }
-    }
-
-    RestoreDC(mem, saved);
-
-    if (mem != hdc) {
-        BitBlt(hdc, d.left, d.top, d.right - d.left, d.bottom - d.top,
-               mem, d.left, d.top, SRCCOPY);
-    }
+    v.clientW = rc.right;
+    v.clientH = rc.bottom;
+    v.imageW = g.w;
+    v.imageH = g.h;
+    v.scale = g.scale;
+    v.offX = g.offX;
+    v.offY = g.offY;
+    v.sharpen = g.sharpen;
+    g_renderer.Draw(v);
 }
 
 // ---------- 右键菜单 ----------
@@ -732,9 +651,9 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_PAINT: {
         PAINTSTRUCT ps;
-        HDC hdc = BeginPaint(hwnd, &ps);
-        Render(hdc, &ps.rcPaint);
+        BeginPaint(hwnd, &ps);
         EndPaint(hwnd, &ps);
+        RenderFrame();
         return 0;
     }
 
@@ -743,8 +662,18 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (g.fit) RecalcFit();
             else ClampOffsets();
         }
+        if (g_renderer.IsReady()) {
+            g_renderer.Resize(LOWORD(lp), HIWORD(lp));
+        }
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
+
+    case WM_DPICHANGED: {
+        const RECT* r = reinterpret_cast<const RECT*>(lp);
+        SetWindowPos(hwnd, nullptr, r->left, r->top, r->right - r->left,
+                     r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
+        return 0;
+    }
 
     case WM_GETMINMAXINFO: {
         MINMAXINFO* mmi = reinterpret_cast<MINMAXINFO*>(lp);
@@ -853,8 +782,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             DeleteObject(g.bmp);
             g.bmp = nullptr;
         }
-        if (g_backDC) { DeleteDC(g_backDC); g_backDC = nullptr; }
-        if (g_backBmp) { DeleteObject(g_backBmp); g_backBmp = nullptr; }
+        g_renderer.Shutdown();
         PostQuitMessage(0);
         return 0;
     }
@@ -901,6 +829,13 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int)
         nullptr, nullptr, hInst, nullptr);
     if (!hwnd) return 1;
 
+    // 设备创建与图片解码并行，隐藏 GPU 初始化时间
+    if (!g_renderer.InitAsync(hwnd)) {
+        MessageBoxW(nullptr, L"无法初始化 Direct3D 11 渲染器。", L"LiteView", MB_ICONERROR);
+        DestroyWindow(hwnd);
+        return 1;
+    }
+
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (argv) {
@@ -908,6 +843,14 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int)
         LocalFree(argv);
     }
 
+    if (!g_renderer.WaitReady()) {
+        MessageBoxW(nullptr, L"无法初始化 Direct3D 11 渲染器。", L"LiteView", MB_ICONERROR);
+        DestroyWindow(hwnd);
+        return 1;
+    }
+
+    // 先渲染一帧再显示窗口，避免窗口出现后空白等首帧
+    RenderFrame();
     ShowWindow(hwnd, SW_SHOWNORMAL);
     UpdateWindow(hwnd);
 

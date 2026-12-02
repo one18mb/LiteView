@@ -15,7 +15,7 @@ if [ "${1:-}" = "clean" ]; then
     exit 0
 fi
 
-CXXFLAGS=(-std=c++17 -O2 -Wall -Wextra -DUNICODE -D_UNICODE)
+CXXFLAGS=(-std=c++17 -O2 -Wall -Wextra -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00)
 LDFLAGS=(-static -static-libgcc -static-libstdc++ -s
          -Wl,--nxcompat -Wl,--dynamicbase -Wl,--high-entropy-va)
 
@@ -25,9 +25,10 @@ mkdir -p "$OUT"
       res/LiteView.rc -O coff -o "$OUT/LiteView.res.o"
 
 "$CXX" "${CXXFLAGS[@]}" \
-    src/main.cpp src/image_loader.cpp src/assoc.cpp src/resample.cpp \
+    src/main.cpp src/image_loader.cpp src/assoc.cpp src/resample.cpp src/render_d3d.cpp \
     "$OUT/LiteView.res.o" \
     -o "$OUT/LiteView.exe" -mwindows "${LDFLAGS[@]}" \
+    -ld3d11 -ldxgi -ldxguid \
     -luser32 -lgdi32 -lole32 -lshell32 -lshlwapi -ladvapi32
 
 "$CXX" "${CXXFLAGS[@]}" src/selftest.cpp src/image_loader.cpp \

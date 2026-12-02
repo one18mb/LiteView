@@ -1,10 +1,9 @@
 #pragma once
 
-#include <windows.h>
 #include <cstdint>
 #include <vector>
 
-// 缩小用的 mip 链：level 0 直接指向解码后的 32bpp 自上而下 DIB，
+// 缩小用的 mip 链：level 0 指向解码后的 32bpp 自上而下 DIB，
 // level 1..N 是本对象持有的逐级 1/2 盒式平均结果。
 struct MipLevel {
     std::vector<uint32_t> px;
@@ -20,10 +19,10 @@ public:
 
     int Width() const { return w; }
     int Height() const { return h; }
+    int LevelCount() const { return 1 + static_cast<int>(levels.size()); }
 
-    // 按显示倍率选层：优先让生效倍率落在 [0.5, 1]，把 Lanczos 的采样半径限制住。
-    void Select(double displayScale, const uint32_t** outPixels, int* outWidth,
-                int* outHeight) const;
+    bool GetLevel(int level, const uint32_t** outPixels, int* outWidth, int* outHeight,
+                  int* outStridePx) const;
 
 private:
     const uint32_t* pixels = nullptr;
@@ -32,8 +31,3 @@ private:
     int stridePx = 0;
     std::vector<MipLevel> levels;
 };
-
-// 把图像矩形重采样到 hdc，只处理 clip 内的像素。
-// 缩小走 Lanczos3，放大走 Catmull-Rom 双三次。
-void DrawImageSmooth(HDC hdc, const MipChain& mips, int dstX, int dstY, int dstW,
-                     int dstH, const RECT& clip);

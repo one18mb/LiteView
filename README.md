@@ -2,14 +2,15 @@
 
 只用 Win32 API，单文件绿色 exe。目标：JPEGView 级别的启动速度与内存占用，外加窗口置顶与零依赖分发；图形化设置仍在规划中。
 
-## 当前状态（1.2.0）
+## 当前状态（1.3.0-dev）
 
-约 374 KB 单文件 exe（382,976 字节），Win32 + WIC + GDI，静态链接 CRT，不依赖任何第三方 DLL。已实现：
+约 392 KB 单文件 exe（401,408 字节），Win32 + WIC + Direct3D 11，静态链接 CRT，不依赖任何第三方 DLL。已实现：
 
 - WIC 解码：JPG / PNG / BMP / GIF / TIFF / ICO / WDP / JXR（WebP、HEIC、AVIF、JXL 需系统已装对应扩展）
 - EXIF 方向自动校正
 - 缩放：滚轮自由缩放（光标锚点）、Shift + 滚轮档位缩放、适应窗口 / 原始大小
-- 重采样：默认 Lanczos3（缩小）+ Catmull-Rom（放大），右键「锐化」切到全倍率最近邻
+- GPU 渲染：D3D11 flip-model 交换链 + 双三次 shader，mip 链由 CPU 预生成；右键「锐化」切到全倍率点采样
+- 透明通道正确混合，不再出现黑块
 - 浏览：同目录上一张 / 下一张（自然排序），拖入文件或文件夹打开
 - 视图：全屏、窗口置顶、左键拖动平移、深色背景
 - 图片信息对话框（路径 / 尺寸 / 格式 / 文件大小）
@@ -21,11 +22,14 @@
 |------|------|------|
 | WSL2 | 可选，仅用于 Linux 侧编译 | 交叉编译宿主 |
 | mingw-w64 GCC | 支持 C++17（`x86_64-w64-mingw32`） | 交叉编译 Windows x64 程序 |
+| Direct3D 11 | Win10/11 自带 | GPU 渲染（D3D11 + DXGI flip-model） |
 | Windows PowerShell | 5.1+（Win10/11 自带） | 原生运行、截图、性能测试 |
 
-构建直接在 WSL 里调用 mingw，不依赖 CMake、Ninja 或 Wine。Windows SDK 头/库（wincodec.h、libwindowscodecs.a 等）随 mingw-w64 提供，无需装 Visual Studio。
+构建直接在 WSL 里调用 mingw，不依赖 CMake、Ninja 或 Wine。Windows SDK 头/库（wincodec.h、d3d11.h、libwindowscodecs.a 等）随 mingw-w64 提供，无需装 Visual Studio。
 
-已在 WSL2（Ubuntu 26.04，mingw-w64 GCC 13）验证。测试通过 WSL interop 调用 Windows 原生 exe，用的是宿主真实的 WIC 编解码器与 DPI 环境。
+Shader 以预编译字节码形式放在 `src/shaders_generated.h`，运行时不需要 `d3dcompiler_47.dll`。修改 `src/shaders.hlsl` 后，用 `tools/gen_shaders.cpp` 重新生成（需要 Windows interop），命令见文件头注释。
+
+已在 WSL2（Ubuntu 26.04，mingw-w64 GCC 13）验证。测试通过 WSL interop 调用 Windows 原生 exe，用的是宿主真实的 WIC 编解码器与 GPU。
 
 新实例先跑 `./setup_env.sh` 安装 mingw-w64；`./test.sh` 需要 `powershell.exe` 可达（WSL interop 默认开启）。
 
@@ -57,7 +61,7 @@ LiteView.exe [图片路径]
 | 右键 | 菜单：置顶 / 全屏 / 锐化 / 上一张 / 下一张 / 适应窗口 / 原始大小 / 图片信息 / 设为默认看图程序 |
 | 拖入文件或文件夹 | 打开并重算窗口；文件夹取其中第一张 |
 
-缩放上限 256 倍（1×1 图在最小窗口里刚好铺满）。默认重采样为 Lanczos3（缩小）+ Catmull-Rom（放大）；右键勾选「锐化」后，所有倍率改为最近邻。
+缩放上限 256 倍（1×1 图在最小窗口里刚好铺满）。默认由 GPU 在 mip 上做双三次采样；右键勾选「锐化」后，所有倍率改为点采样。
 
 ## 原生测试（WSL → Windows）
 
@@ -77,12 +81,13 @@ LiteView.exe [图片路径]
 ## 已知限制
 
 1. **WebP / HEIC / AVIF / JXL 依赖系统编码扩展**：WIC 是系统级解码框架，Win10/11 需装商店的「WebP 图像扩展」「HEIF 图像扩展」（Win11 通常预装）。这些格式不进文件关联登记，避免设成默认却打不开。测试用的是宿主 Windows 的 WIC，没装扩展时对应格式的解码自检会失败。
-2. 渲染暂无 Alpha 混合：32bpp 图的透明区域显示为黑色，下一步接 `AlphaBlend` 或 Direct2D。
+2. 仅支持 Windows 10/11：交换链使用 `FLIP_DISCARD`，Win8.1 及更早系统无法初始化。
 3. 动图（GIF / APNG / WebP）只显示首帧。
 4. 单张图解码上限为 32767 边长 / 2.68 亿像素，超出直接拒绝打开。
 5. 打开失败不弹提示：启动时失败留空窗口，切图或拖入失败停留在原图。
 6. 尚无缩略图条、设置面板、配置持久化与像素网格。
 7. 未做数字签名，首次运行可能触发 SmartScreen 提示。
+8. GPU 不可用时自动尝试 WARP（同一套渲染代码），再失败则报错退出。
 
 ## 杀软误报处理
 
@@ -105,10 +110,15 @@ LiteView/
 ├── res/LiteView.manifest
 ├── res/app.ico
 ├── res/icon.png
-├── src/main.cpp                      # 窗口、渲染、快捷键、右键菜单
+├── src/main.cpp                      # 窗口、输入、快捷键、右键菜单
+├── src/render_d3d.cpp|.h             # D3D11 设备、交换链、纹理、shader
+├── src/resample.cpp|.h               # MipChain（CPU 盒式降采样）
+├── src/shaders.hlsl                  # GPU shader 源
+├── src/shaders_generated.h           # 预编译 shader 字节码（勿手改）
 ├── src/assoc.cpp|.h                  # 文件关联登记与还原
 ├── src/image_loader.cpp|.h           # WIC 解码 -> DIB Section
 ├── src/selftest.cpp                  # 命令行解码自检
+├── tools/gen_shaders.cpp             # 从 HLSL 生成字节码头
 ├── tools/test.ps1                    # 原生测试：解码、启动计时、截图、报告
 ├── build.sh                          # mingw 直编，无 CMake / Ninja
 ├── test.sh                           # WSL 入口，拉起 tools/test.ps1
@@ -173,6 +183,14 @@ LiteView/
 - 缩放上限由 16 倍提升到 256 倍，Shift + 滚轮档位同步扩展到 25600%
 - 新增 Lanczos3（缩小）/ Catmull-Rom（放大）重采样与 mip 链，默认平滑显示
 - 右键新增「锐化」勾选项，开启后全倍率使用最近邻
+
+### 1.3.0（开发中）
+- 渲染改为 Direct3D 11 + DXGI flip-model，移除 GDI 与 CPU 重采样
+- 平滑：CPU mip 链 + GPU 双三次 shader；锐化：GPU 点采样
+- Shader 预编译为字节码，运行时不再依赖 `d3dcompiler_47.dll`
+- 设备创建与 WIC 解码并行，首帧在 `ShowWindow` 前完成
+- 透明通道正确混合，不再显示为黑色
+- 硬件设备创建失败时自动改用 WARP
 
 ## 许可证
 
