@@ -501,7 +501,6 @@ static bool LoadImage(const std::wstring& path, bool refit = true)
 
 static void ReloadAfterDeviceLoss()
 {
-    if (g_renderer.IsReady() && g.fullscreen) g_renderer.SetComposed(true);
     if (g.w <= 0) return;
     std::wstring path = CurrentPath();
     if (!path.empty()) LoadImage(path, false);
@@ -577,7 +576,6 @@ static void ToggleFullscreen()
                      SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE);
         g.fullscreen = false;
     }
-    if (g_renderer.IsReady()) g_renderer.SetComposed(g.fullscreen);
     RecalcFit();
     InvalidateRect(g.hwnd, nullptr, FALSE);
 }

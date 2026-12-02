@@ -1,6 +1,6 @@
-# LiteView 前端行为规范 v1.3.1
+# LiteView 前端行为规范 v1.3.2
 
-> 本文描述 LiteView 1.3.1 的实现，依据 `src/main.cpp`、`src/image_loader.cpp`、`src/render_d3d.cpp`、`src/shaders.hlsl`、`src/assoc.cpp` 整理。与代码冲突处以源码为准。
+> 本文描述 LiteView 1.3.2 的实现，依据 `src/main.cpp`、`src/image_loader.cpp`、`src/render_d3d.cpp`、`src/shaders.hlsl`、`src/assoc.cpp` 整理。与代码冲突处以源码为准。
 
 ## 0. 术语
 
@@ -63,7 +63,7 @@ maxCH = workArea.H - 非客户区高
 
 - 进入：窗口改为无边框铺满当前显示器，记录进入前的窗口矩形与样式
 - 退出：恢复进入前的窗口矩形与样式
-- 交换链在窗口 flip-model 与全屏 blt（DWM 合成）之间重建，图像纹理与 mip 不重传
+- 全屏只调整窗口尺寸，交换链保持不变，图像纹理与 mip 不重传
 - 置顶由 `F12` 独立控制，进出全屏都不改变
 - 全屏期间切图不改窗口；空格只按当前客户区重新 Fit，不退出全屏
 
@@ -180,8 +180,8 @@ Free ──← / → / 空格 / F11 / 右键「适应窗口」──>  Fit
 - 同尺寸切图复用同一张纹理；尺寸变化时释放旧纹理并调用 `IDXGIDevice3::Trim()` 回收闲置分配
 - 平滑与锐化都在 GPU 完成；含非 255 Alpha 的图按预乘 Alpha 与深色背景做 source-over 混合
 - 全不透明图关闭 Alpha 混合；目标矩形铺满客户区时跳过清屏
-- 交换链：窗口模式 `FLIP_DISCARD`（2 缓冲）；全屏 `DISCARD`/BLT（1 缓冲），保持 DWM 合成，退出全屏恢复 flip
-- 显示模式变化、窗口重新激活时补一帧；设备丢失后按当前窗口/全屏状态重建交换链
+- 交换链始终为 `DISCARD`/BLT（1 缓冲），由 DWM 合成，不进入 DirectFlip / MPO / VRR
+- 显示模式变化、窗口重新激活时补一帧；设备丢失时重建交换链并重新上传图像
 - 上传前按设备特性级别检查纹理单边上限：FL11 为 16384，FL10 为 8192
 - 无位图缓冲池、无邻图预取、无缩略图缓存
 - GPU 初始化失败时先尝试 WARP，再失败则提示错误并退出

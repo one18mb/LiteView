@@ -39,9 +39,6 @@ public:
     int MaxImageDimension() const;
 
     bool Resize(int width, int height);
-    // 全屏时切到 blt 交换链，让 DWM 始终合成，避免第三方覆盖层触发独立扫描切换。
-    // 窗口模式保持 flip-model。返回 false 表示未切换并已回退到原模式。
-    bool SetComposed(bool composed);
     bool SetImage(const MipChain& mips);
     // 返回 false 表示设备丢失且已重建，调用方需重新提供图像。
     bool Draw(const ViewState& view);
