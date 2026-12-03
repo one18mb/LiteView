@@ -514,14 +514,14 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int)
 
     // 先隐藏创建：等图片载入并算好最终窗口尺寸后再一次性显示，避免“小窗→大窗”闪两下
     HWND hwnd = CreateWindowExW(
-        0, kClass, L"LiteView", WS_OVERLAPPEDWINDOW,
+        0, kClass, L"看图", WS_OVERLAPPEDWINDOW,
         x, y, outerW, outerH,
         nullptr, nullptr, hInst, nullptr);
     if (!hwnd) return 1;
 
     // 设备创建与图片解码并行，隐藏 GPU 初始化时间
     if (!g_renderer.InitAsync(hwnd)) {
-        MessageBoxW(nullptr, L"无法初始化 Direct3D 11 渲染器。", L"LiteView", MB_ICONERROR);
+        MessageBoxW(nullptr, L"无法初始化 Direct3D 11 渲染器。", L"看图", MB_ICONERROR);
         DestroyWindow(hwnd);
         return 1;
     }
@@ -534,7 +534,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int)
     }
 
     if (!g_renderer.WaitReady()) {
-        MessageBoxW(nullptr, L"无法初始化 Direct3D 11 渲染器。", L"LiteView", MB_ICONERROR);
+        MessageBoxW(nullptr, L"无法初始化 Direct3D 11 渲染器。", L"看图", MB_ICONERROR);
         DestroyWindow(hwnd);
         return 1;
     }

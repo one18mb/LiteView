@@ -242,7 +242,7 @@ static void UpdateTitle()
 {
     if (!g.hwnd) return;
     if (g.w <= 0 || g.files.empty()) {
-        SetWindowTextW(g.hwnd, L"LiteView");
+        SetWindowTextW(g.hwnd, L"看图");
         return;
     }
     std::wstring name = g.files[g.index];
@@ -306,7 +306,7 @@ static bool LoadImage(const std::wstring& path, bool refit = true,
         _snwprintf(msg, 160,
                    L"图片尺寸 %d × %d 超出显卡纹理上限（单边最大 %d 像素），无法显示。",
                    img.w, img.h, maxDim);
-        MessageBoxW(g.hwnd, msg, L"LiteView", MB_OK | MB_ICONWARNING);
+        MessageBoxW(g.hwnd, msg, L"看图", MB_OK | MB_ICONWARNING);
         return false;
     }
 

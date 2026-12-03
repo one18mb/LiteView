@@ -147,7 +147,7 @@ if (-not $NoGui) {
         Write-Host ("[ ok ] startup {0} ms | working set {1} MB | private {2} MB" -f $startup, $ws, $priv)
         Write-Host ("       title: {0}" -f $title)
 
-        if ($title -eq 'LiteView') {
+        if ($title -eq '看图') {
             $failed++
             Write-Host '[fail] window title has no image: the image did not load' -ForegroundColor Red
         } elseif ($title -notlike ('*' + [IO.Path]::GetFileName($img) + '*')) {

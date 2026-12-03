@@ -1,6 +1,6 @@
-# LiteView 前端行为规范 v1.5.1
+# 看图（LiteView）前端行为规范 v1.5.2
 
-> 本文描述 LiteView 1.5.1 的实现，依据 `src/main.cpp`、`src/viewer.cpp`、`src/bench.cpp`、`src/image_loader.cpp`、`src/render_d3d.cpp`、`src/shaders.hlsl`、`src/assoc.cpp` 整理。与代码冲突处以源码为准。
+> 本文描述看图 1.5.2 的实现，依据 `src/main.cpp`、`src/viewer.cpp`、`src/bench.cpp`、`src/image_loader.cpp`、`src/render_d3d.cpp`、`src/shaders.hlsl`、`src/assoc.cpp` 整理。与代码冲突处以源码为准。
 
 ## 0. 术语
 
@@ -172,12 +172,13 @@ Free ──← / → / 空格 / F11 / 右键「适应窗口」──>  Fit
 文件名 · 3/120 · 1920×1080
 ```
 
-无图像时为 `LiteView`。标题栏与空白背景均为纯黑；Windows 11 通过 DWM 标题栏颜色同步，Windows 10 使用深色标题栏。
+无图像时为 `看图`。标题栏与空白背景均为纯黑；Windows 11 通过 DWM 标题栏颜色同步，Windows 10 使用深色标题栏。
 
 ### 4.3 文件关联
 
 - 全部写在 `HKCU`，无需管理员权限
 - 写入 ProgID `LiteView.Image`、`Capabilities`、`RegisteredApplications`、`OpenWithProgids`、`Applications\LiteView.exe`
+- 用户可见名称（`ApplicationName` / `FriendlyName` / ProgID 描述）统一为「看图」；注册表键与 ProgID 使用英文名 `LiteView`
 - 登记格式：`.jpg` `.jpeg` `.png` `.bmp` `.gif` `.tif` `.tiff` `.ico` `.wdp` `.jxr`
 - `webp/heic/avif/jxl` 依赖系统扩展包，不登记
 - 以 `InstallPath` 与当前 exe 路径比对判断是否已登记，exe 换路径后重登即可修复
