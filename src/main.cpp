@@ -732,7 +732,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
 
     case WM_ERASEBKGND:
-        return 1;
+        // 用窗口类背景刷（黑色）擦除，避免露出系统默认白底
+        return DefWindowProcW(hwnd, msg, wp, lp);
 
     case WM_PAINT: {
         PAINTSTRUCT ps;
@@ -954,6 +955,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int)
     wc.lpfnWndProc = WndProc;
     wc.hInstance = hInst;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
     // 显式按系统大/小图标尺寸取图，避免 LoadIcon 取 32px 再缩小导致小图标发糊
     wc.hIcon = static_cast<HICON>(LoadImageW(
         hInst, MAKEINTRESOURCEW(1), IMAGE_ICON,
@@ -1009,9 +1011,6 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int)
         return 1;
     }
 
-    // 先渲染一帧再显示窗口，避免窗口出现后空白等首帧
-    RenderFrame();
-
     const bool benchQuit = MaybeRunBench();
     if (benchQuit) {
         DestroyWindow(hwnd);
@@ -1019,9 +1018,18 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int)
         return 0;
     }
 
-    ShowWindow(hwnd, SW_SHOWNORMAL);
-    UpdateWindow(hwnd);
+    // 首帧在窗口可见但裁到 1px 时呈现，避免先露出白底再画第二遍
     ApplyDarkTitleBar(hwnd);
+    HRGN rgn = CreateRectRgn(0, 0, 1, 1);
+    const bool clipped = rgn && SetWindowRgn(hwnd, rgn, FALSE);
+    ShowWindow(hwnd, SW_SHOWNORMAL);
+    RenderFrame();
+    if (clipped) {
+        SetWindowRgn(hwnd, nullptr, FALSE);
+    } else if (rgn) {
+        DeleteObject(rgn);
+    }
+    ValidateRect(hwnd, nullptr);
 
 #ifdef LV_TEST_INFO
     ShowImageInfo();
