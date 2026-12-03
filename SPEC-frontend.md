@@ -1,6 +1,6 @@
-# LiteView 前端行为规范 v1.4.1
+# LiteView 前端行为规范 v1.4.2
 
-> 本文描述 LiteView 1.4.1 的实现，依据 `src/main.cpp`、`src/image_loader.cpp`、`src/render_d3d.cpp`、`src/shaders.hlsl`、`src/assoc.cpp` 整理。与代码冲突处以源码为准。
+> 本文描述 LiteView 1.4.2 的实现，依据 `src/main.cpp`、`src/image_loader.cpp`、`src/render_d3d.cpp`、`src/shaders.hlsl`、`src/assoc.cpp` 整理。与代码冲突处以源码为准。
 
 ## 0. 术语
 

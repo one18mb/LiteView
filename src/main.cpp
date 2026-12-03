@@ -954,8 +954,15 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int)
     wc.lpfnWndProc = WndProc;
     wc.hInstance = hInst;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.hIcon = LoadIconW(hInst, MAKEINTRESOURCEW(1));
-    wc.hIconSm = LoadIconW(hInst, MAKEINTRESOURCEW(1));
+    // 显式按系统大/小图标尺寸取图，避免 LoadIcon 取 32px 再缩小导致小图标发糊
+    wc.hIcon = static_cast<HICON>(LoadImageW(
+        hInst, MAKEINTRESOURCEW(1), IMAGE_ICON,
+        GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON),
+        LR_DEFAULTCOLOR | LR_SHARED));
+    wc.hIconSm = static_cast<HICON>(LoadImageW(
+        hInst, MAKEINTRESOURCEW(1), IMAGE_ICON,
+        GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
+        LR_DEFAULTCOLOR | LR_SHARED));
     wc.lpszClassName = kClass;
     RegisterClassExW(&wc);
 
