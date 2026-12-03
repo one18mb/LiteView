@@ -1018,18 +1018,10 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int)
         return 0;
     }
 
-    // 首帧在窗口可见但裁到 1px 时呈现，避免先露出白底再画第二遍
-    ApplyDarkTitleBar(hwnd);
-    HRGN rgn = CreateRectRgn(0, 0, 1, 1);
-    const bool clipped = rgn && SetWindowRgn(hwnd, rgn, FALSE);
+    // 标准流程：窗口显示后由 WM_PAINT 绘制首帧，保证图像一定上屏
     ShowWindow(hwnd, SW_SHOWNORMAL);
-    RenderFrame();
-    if (clipped) {
-        SetWindowRgn(hwnd, nullptr, FALSE);
-    } else if (rgn) {
-        DeleteObject(rgn);
-    }
-    ValidateRect(hwnd, nullptr);
+    UpdateWindow(hwnd);
+    ApplyDarkTitleBar(hwnd);
 
 #ifdef LV_TEST_INFO
     ShowImageInfo();

@@ -13,8 +13,8 @@ END
 
 
 1 VERSIONINFO
-FILEVERSION     1,4,3,0
-PRODUCTVERSION  1,4,3,0
+FILEVERSION     1,4,4,0
+PRODUCTVERSION  1,4,4,0
 FILEFLAGSMASK   0x3fL
 FILEFLAGS       0x0L
 FILEOS          0x40004L
@@ -27,12 +27,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "one18mb"
             VALUE "FileDescription",  "LiteView - Lightweight Image Viewer"
-            VALUE "FileVersion",      "1.4.3.0"
+            VALUE "FileVersion",      "1.4.4.0"
             VALUE "InternalName",     "LiteView"
             VALUE "LegalCopyright",   "Copyright (C) 2026 one18mb. Licensed under the MIT License."
             VALUE "OriginalFilename", "LiteView.exe"
             VALUE "ProductName",      "LiteView"
-            VALUE "ProductVersion",   "1.4.3.0"
+            VALUE "ProductVersion",   "1.4.4.0"
             VALUE "Comments",         "Minimal single-file Win32 image viewer. https://github.com/one18mb/LiteView"
         END
     END

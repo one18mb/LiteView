@@ -1,6 +1,6 @@
-# LiteView 前端行为规范 v1.4.3
+# LiteView 前端行为规范 v1.4.4
 
-> 本文描述 LiteView 1.4.3 的实现，依据 `src/main.cpp`、`src/image_loader.cpp`、`src/render_d3d.cpp`、`src/shaders.hlsl`、`src/assoc.cpp` 整理。与代码冲突处以源码为准。
+> 本文描述 LiteView 1.4.4 的实现，依据 `src/main.cpp`、`src/image_loader.cpp`、`src/render_d3d.cpp`、`src/shaders.hlsl`、`src/assoc.cpp` 整理。与代码冲突处以源码为准。
 
 ## 0. 术语
 
@@ -45,7 +45,7 @@ maxCH = workArea.H - 非客户区高
 - 图小于 MIN → 客户区取 MIN，图像进入 Fit（可能放大）
 - 窗口外框 = 客户区 + 非客户区，居中于**窗口当前所在显示器**的工作区
 - 启动时窗口先建在鼠标所在显示器，随后图片载入并算好尺寸才显示
-- 显示时先把窗口裁到 1px 并呈现首帧，再恢复完整形状，避免先露白底再画一遍
+- 显示时由标准 `WM_PAINT` 绘制首帧；不使用窗口裁剪/透明/隐藏等启动技巧
 - 载入失败时不执行上述计算，窗口保持 MIN 尺寸的空窗口
 
 ### 2.2 切图（← / →）
