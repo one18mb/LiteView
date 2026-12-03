@@ -1,7 +1,7 @@
 cbuffer Params : register(b0) {
     float4 gRect;      // 目标矩形 x, y, w, h（像素）
     float4 gViewport;  // 客户区 w, h, 0, 0
-    float4 gLevel;     // 选中 mip 的 w, h, lod, 0
+    float4 gLevel;     // 选中 mip 的 w, h, lod, 旋转（0..3）
 };
 
 struct VSOut {

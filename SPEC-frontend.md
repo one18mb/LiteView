@@ -1,6 +1,6 @@
-# LiteView 前端行为规范 v1.5.0
+# LiteView 前端行为规范 v1.5.1
 
-> 本文描述 LiteView 1.5.0 的实现，依据 `src/main.cpp`、`src/image_loader.cpp`、`src/render_d3d.cpp`、`src/shaders.hlsl`、`src/assoc.cpp` 整理。与代码冲突处以源码为准。
+> 本文描述 LiteView 1.5.1 的实现，依据 `src/main.cpp`、`src/viewer.cpp`、`src/bench.cpp`、`src/image_loader.cpp`、`src/render_d3d.cpp`、`src/shaders.hlsl`、`src/assoc.cpp` 整理。与代码冲突处以源码为准。
 
 ## 0. 术语
 
@@ -184,11 +184,11 @@ Free ──← / → / 空格 / F11 / 右键「适应窗口」──>  Fit
 
 ## 5. 解码与上传（当前）
 
-- 仅解码全分辨率：WIC → `GUID_WICPixelFormat32bppPBGRA` → 32bpp DIB Section，自上而下
+- 仅解码全分辨率：WIC → `GUID_WICPixelFormat32bppPBGRA` → 自上而下的 32bpp 预乘 BGRA 像素缓冲
 - EXIF 方向：1 正常、2 水平翻转、3 旋转 180、4 垂直翻转、6 顺时针 90、8 逆时针 90；5/7 不处理
 - 尺寸上限：任一边 > 32767，或总像素 > 268,435,456（2.68 亿），直接拒绝解码
-- 每次打开新建 DIB，并据此建立最多 4 层 mip 链，作为一张 D3D11 多级纹理上传
-- 上传成功后释放 CPU DIB 与 mip，只保留 GPU 纹理；设备丢失时按当前路径重新解码并上传
+- 解码缓冲由 `MipChain` 接管为 level 0，并据此生成最多 4 层 mip，作为一张 D3D11 多级纹理上传
+- 上传成功后释放整条 mip 链（CPU 像素与降采样层），只保留 GPU 纹理；设备丢失时按当前路径重新解码并上传
 - 同尺寸切图复用同一张纹理；尺寸变化时释放旧纹理并调用 `IDXGIDevice3::Trim()` 回收闲置分配
 - 平滑与锐化都在 GPU 完成；含非 255 Alpha 的图按预乘 Alpha 与深色背景做 source-over 混合
 - 全不透明图关闭 Alpha 混合；目标矩形铺满客户区时跳过清屏

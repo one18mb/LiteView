@@ -25,13 +25,14 @@ mkdir -p "$OUT"
       res/LiteView.rc -O coff -o "$OUT/LiteView.res.o"
 
 "$CXX" "${CXXFLAGS[@]}" \
-    src/main.cpp src/image_loader.cpp src/assoc.cpp src/resample.cpp src/render_d3d.cpp \
+    src/main.cpp src/viewer.cpp src/bench.cpp \
+    src/image_loader.cpp src/assoc.cpp src/resample.cpp src/render_d3d.cpp \
     "$OUT/LiteView.res.o" \
     -o "$OUT/LiteView.exe" -mwindows "${LDFLAGS[@]}" \
     -ld3d11 -ldxgi -ldxguid -ldwmapi \
     -luser32 -lgdi32 -lole32 -lshell32 -lshlwapi -ladvapi32
 
-"$CXX" "${CXXFLAGS[@]}" src/selftest.cpp src/image_loader.cpp \
+"$CXX" "${CXXFLAGS[@]}" src/selftest.cpp src/image_loader.cpp src/resample.cpp \
     -o "$OUT/LiteViewSelfTest.exe" "${LDFLAGS[@]}" \
     -luser32 -lgdi32 -lole32 -lpsapi
 

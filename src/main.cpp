@@ -6,26 +6,17 @@
 #include <shlwapi.h>
 #include <windowsx.h>
 
-#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <string>
-#include <vector>
+#include <cwctype>
 
-#include "image_loader.h"
 #include "assoc.h"
-#include "resample.h"
+#include "bench.h"
 #include "render_d3d.h"
+#include "viewer.h"
 
 static const wchar_t* kClass = L"LiteViewWindow";
-
-// 缩放上限 256 倍：1x1 图在最小窗口（256px）下刚好铺满
-static const double kMinScale = 0.10;
-static const double kMaxScale = 256.0;
-static const double kLadder[] = { 0.125, 0.25, 0.5, 1.0, 2.0, 3.0, 4.0, 8.0, 16.0,
-                                  32.0, 64.0, 128.0, 256.0 };
-static const int kLadderCount = static_cast<int>(sizeof(kLadder) / sizeof(kLadder[0]));
-static const int kMinClientPx = 256;
 
 static const UINT kIdTopmost = 1;
 static const UINT kIdPrev = 2;
@@ -33,8 +24,8 @@ static const UINT kIdNext = 3;
 static const UINT kIdFit = 4;
 static const UINT kIdActual = 5;
 static const UINT kIdInfo = 6;
-static const UINT kIdAssoc = 8;
 static const UINT kIdFullscreen = 7;
+static const UINT kIdAssoc = 8;
 static const UINT kIdSharp = 9;
 static const UINT kIdDefaultSize = 10;
 static const UINT kIdRotateCW = 11;
@@ -43,66 +34,10 @@ static const UINT kIdRotateCCW = 12;
 static const int IDD_INFO = 101;
 static const int IDC_INFO_TEXT = 1001;
 
-struct Viewer {
-    HBITMAP bmp = nullptr;
-    int w = 0, h = 0;
-    double scale = 1.0;
-    bool fit = true;
-    int offX = 0, offY = 0;
-    bool drag = false;
-    POINT dragPt = {};
-    bool topmost = false;
-    bool fullscreen = false;
-    bool sharpen = false;
-    int rot = 0;   // 0/1/2/3 = 0°/90°/180°/270°，仅当前图有效
-    MipChain mips;
-    LONG savedStyle = 0;
-    RECT savedRect = {};
-    std::wstring dir;
-    std::vector<std::wstring> files;
-    int index = -1;
-    HWND hwnd = nullptr;
-};
-
-static Viewer g;
-static D3DRenderer g_renderer;
 static HINSTANCE g_inst = nullptr;
 static std::wstring g_infoText;
 
-// ---------- 基础工具 ----------
-
-static double ClampD(double v, double lo, double hi)
-{
-    return v < lo ? lo : (v > hi ? hi : v);
-}
-
-static void ChromeSize(int* cw, int* ch)
-{
-    RECT r = { 0, 0, 100, 100 };
-    AdjustWindowRectEx(&r, WS_OVERLAPPEDWINDOW, FALSE, 0);
-    if (cw) *cw = (r.right - r.left) - 100;
-    if (ch) *ch = (r.bottom - r.top) - 100;
-}
-
-static int MinClientPx()
-{
-    HDC dc = GetDC(nullptr);
-    int dpi = GetDeviceCaps(dc, LOGPIXELSX);
-    ReleaseDC(nullptr, dc);
-    if (dpi <= 0) dpi = 96;
-    return static_cast<int>(kMinClientPx * (static_cast<double>(dpi) / 96.0));
-}
-
-// 旋转 90°/270° 时显示宽高互换
-static int DispW()
-{
-    return (g.rot & 1) ? g.h : g.w;
-}
-
-static int DispH()
-{
-    return (g.rot & 1) ? g.w : g.h;
-}
+// ---------- 窗口外观 ----------
 
 static void ApplyDarkTitleBar(HWND hwnd)
 {
@@ -120,191 +55,7 @@ static void ApplyDarkTitleBar(HWND hwnd)
     DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &caption, sizeof(caption));
 }
 
-static std::wstring CurrentPath()
-{
-    if (g.index < 0 || g.index >= static_cast<int>(g.files.size())) return std::wstring();
-    return g.dir + L"\\" + g.files[g.index];
-}
-
-static bool IsImageFile(const wchar_t* name)
-{
-    static const wchar_t* exts[] = {
-        L".jpg", L".jpeg", L".png", L".bmp", L".gif", L".tif", L".tiff",
-        L".webp", L".ico", L".jxl", L".heic", L".heif", L".avif", L".wdp", L".jxr"
-    };
-    const wchar_t* dot = wcsrchr(name, L'.');
-    if (!dot) return false;
-    for (size_t i = 0; i < sizeof(exts) / sizeof(exts[0]); ++i) {
-        if (_wcsicmp(dot, exts[i]) == 0) return true;
-    }
-    return false;
-}
-
-// ---------- 布局与缩放 ----------
-
-static void CenterOffsets()
-{
-    RECT rc;
-    GetClientRect(g.hwnd, &rc);
-    int dw = static_cast<int>(lround(DispW() * g.scale));
-    int dh = static_cast<int>(lround(DispH() * g.scale));
-    g.offX = (rc.right - dw) / 2;
-    g.offY = (rc.bottom - dh) / 2;
-}
-
-static void ClampOffsets()
-{
-    RECT rc;
-    GetClientRect(g.hwnd, &rc);
-    int cw = rc.right, ch = rc.bottom;
-    int dw = static_cast<int>(lround(DispW() * g.scale));
-    int dh = static_cast<int>(lround(DispH() * g.scale));
-
-    if (dw <= cw) {
-        g.offX = (cw - dw) / 2;
-    } else {
-        if (g.offX > 0) g.offX = 0;
-        if (g.offX < cw - dw) g.offX = cw - dw;
-    }
-    if (dh <= ch) {
-        g.offY = (ch - dh) / 2;
-    } else {
-        if (g.offY > 0) g.offY = 0;
-        if (g.offY < ch - dh) g.offY = ch - dh;
-    }
-}
-
-static void RecalcFit()
-{
-    if (DispW() <= 0 || DispH() <= 0) return;
-    RECT rc;
-    GetClientRect(g.hwnd, &rc);
-    if (rc.right <= 0 || rc.bottom <= 0) return;
-    double s = std::min(static_cast<double>(rc.right) / DispW(),
-                        static_cast<double>(rc.bottom) / DispH());
-    g.scale = std::min(s, kMaxScale);
-    g.fit = true;
-    CenterOffsets();
-}
-
-static void SetScale(double scale, POINT anchor)
-{
-    if (g.w <= 0 || g.h <= 0) return;
-    scale = ClampD(scale, kMinScale, kMaxScale);
-    if (g.scale <= 0) return;
-
-    double ix = (anchor.x - g.offX) / g.scale;
-    double iy = (anchor.y - g.offY) / g.scale;
-
-    g.scale = scale;
-    g.fit = false;
-    g.offX = static_cast<int>(lround(anchor.x - ix * g.scale));
-    g.offY = static_cast<int>(lround(anchor.y - iy * g.scale));
-
-    ClampOffsets();
-    InvalidateRect(g.hwnd, nullptr, FALSE);
-}
-
-static void LadderStep(int dir, POINT anchor)
-{
-    if (g.w <= 0 || g.h <= 0) return;
-    double cur = g.scale;
-    double target = cur;
-    const double eps = 1e-6;
-
-    if (dir > 0) {
-        for (int i = 0; i < kLadderCount; ++i) {
-            if (kLadder[i] > cur + eps) { target = kLadder[i]; break; }
-        }
-    } else {
-        for (int i = kLadderCount - 1; i >= 0; --i) {
-            if (kLadder[i] < cur - eps) { target = kLadder[i]; break; }
-        }
-    }
-    if (target != cur) SetScale(target, anchor);
-}
-
-// ---------- 窗口尺寸 ----------
-
-static void FitWindowToImage()
-{
-    if (DispW() <= 0 || DispH() <= 0) return;
-
-    if (g.fullscreen) {
-        RecalcFit();
-        InvalidateRect(g.hwnd, nullptr, FALSE);
-        return;
-    }
-
-    int chw = 0, chh = 0;
-    ChromeSize(&chw, &chh);
-
-    MONITORINFO mi;
-    ZeroMemory(&mi, sizeof(mi));
-    mi.cbSize = sizeof(mi);
-    GetMonitorInfoW(MonitorFromWindow(g.hwnd, MONITOR_DEFAULTTONEAREST), &mi);
-
-    int maxCW = (mi.rcWork.right - mi.rcWork.left) - chw;
-    int maxCH = (mi.rcWork.bottom - mi.rcWork.top) - chh;
-    int minC = MinClientPx();
-
-    const int iw = DispW();
-    const int ih = DispH();
-    int cw = 0, ch = 0;
-    if (iw > maxCW || ih > maxCH) {
-        // 有一边超出屏幕：两边按同一比例缩小，窗口跟着图走，避免窗口与图像比例不一致
-        double s = std::min(static_cast<double>(maxCW) / iw,
-                            static_cast<double>(maxCH) / ih);
-        cw = static_cast<int>(lround(iw * s));
-        ch = static_cast<int>(lround(ih * s));
-        if (cw < minC) cw = minC;
-        if (ch < minC) ch = minC;
-    } else {
-        cw = iw < minC ? minC : iw;
-        ch = ih < minC ? minC : ih;
-    }
-
-    int outerW = cw + chw;
-    int outerH = ch + chh;
-    int x = mi.rcWork.left + ((mi.rcWork.right - mi.rcWork.left) - outerW) / 2;
-    int y = mi.rcWork.top + ((mi.rcWork.bottom - mi.rcWork.top) - outerH) / 2;
-
-    SetWindowPos(g.hwnd, nullptr, x, y, outerW, outerH,
-                 SWP_NOZORDER | SWP_NOACTIVATE);
-    RecalcFit();
-    InvalidateRect(g.hwnd, nullptr, FALSE);
-}
-
-// 仅旋转当前显示，不改文件；切图后由 LoadImage 复位
-static void RotateImage(int dir)
-{
-    if (g.w <= 0 || g.h <= 0) return;
-    g.rot = (g.rot + (dir > 0 ? 1 : 3)) & 3;
-    if (g.fit) {
-        RecalcFit();
-    } else {
-        CenterOffsets();
-        ClampOffsets();
-    }
-    InvalidateRect(g.hwnd, nullptr, FALSE);
-    UpdateWindow(g.hwnd);
-}
-
-// ---------- 标题与信息 ----------
-
-static void UpdateTitle()
-{
-    if (!g.hwnd) return;
-    if (g.w <= 0 || g.files.empty()) {
-        SetWindowTextW(g.hwnd, L"LiteView");
-        return;
-    }
-    std::wstring name = g.files[g.index];
-    std::wstring title = name + L" \u00B7 " +
-        std::to_wstring(g.index + 1) + L"/" + std::to_wstring(g.files.size()) +
-        L" \u00B7 " + std::to_wstring(g.w) + L"\u00D7" + std::to_wstring(g.h);
-    SetWindowTextW(g.hwnd, title.c_str());
-}
+// ---------- 图片信息对话框 ----------
 
 static WNDPROC g_infoEditProc = nullptr;
 
@@ -392,20 +143,6 @@ static INT_PTR CALLBACK InfoDlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM)
             SetWindowLongPtrW(edit, GWL_STYLE, st);
         }
         MoveWindow(edit, padX, padY, clientW - padX * 2, clientH - padY * 2, TRUE);
-#ifdef LV_TEST_INFO
-        {
-            RECT er = {};
-            GetWindowRect(edit, &er);
-            WCHAR dbg[256];
-            _snwprintf(dbg, 256,
-                       L"textW=%d lines=%d lineH=%d client=%dx%d edit=%dx%d lineCount=%d",
-                       textW, lines, lineH, clientW, clientH,
-                       er.right - er.left, er.bottom - er.top,
-                       (int)SendMessageW(edit, EM_GETLINECOUNT, 0, 0));
-            FILE* fp = _wfopen(L"Z:\\tmp\\lv_dbg.txt", L"wb");
-            if (fp) { fputws(dbg, fp); fclose(fp); }
-        }
-#endif
         g_infoEditProc = (WNDPROC)SetWindowLongPtrW(edit, GWLP_WNDPROC, (LONG_PTR)InfoEditProc);
         SetFocus(dlg);                          // 光标落在对话框上，文本框不抢焦点
         SendMessageW(edit, EM_SETSEL, 0, 0);    // 打开时不默认全选
@@ -467,130 +204,6 @@ static void ShowImageInfo()
     DialogBoxParamW(g_inst, MAKEINTRESOURCEW(IDD_INFO), g.hwnd, InfoDlgProc, 0);
 }
 
-// ---------- 载入 ----------
-
-static void BuildList(const std::wstring& fullPath)
-{
-    WCHAR buf[MAX_PATH] = {};
-    wcsncpy(buf, fullPath.c_str(), MAX_PATH - 1);
-    PathRemoveFileSpecW(buf);
-
-    g.dir = buf;
-    g.files.clear();
-
-    std::wstring pattern = g.dir + L"\\*";
-    WIN32_FIND_DATAW fd;
-    HANDLE h = FindFirstFileW(pattern.c_str(), &fd);
-    if (h != INVALID_HANDLE_VALUE) {
-        do {
-            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
-            if (!IsImageFile(fd.cFileName)) continue;
-            g.files.push_back(fd.cFileName);
-        } while (FindNextFileW(h, &fd));
-        FindClose(h);
-    }
-
-    std::sort(g.files.begin(), g.files.end(),
-              [](const std::wstring& a, const std::wstring& b) {
-                  return StrCmpLogicalW(a.c_str(), b.c_str()) < 0;
-              });
-
-    g.index = 0;
-    const wchar_t* name = PathFindFileNameW(fullPath.c_str());
-    for (size_t i = 0; i < g.files.size(); ++i) {
-        if (_wcsicmp(g.files[i].c_str(), name) == 0) {
-            g.index = static_cast<int>(i);
-            break;
-        }
-    }
-}
-
-static bool LoadImage(const std::wstring& path, bool refit = true,
-                      bool resetRotation = true)
-{
-    HBITMAP bmp = nullptr;
-    int w = 0, h = 0;
-    if (!LoadImageFromFile(path.c_str(), &bmp, &w, &h, nullptr)) return false;
-
-    // 设备可能在解码期间已建好；这里同时拿到纹理尺寸上限
-    g_renderer.WaitReady();
-    const int maxDim = g_renderer.MaxImageDimension();
-    if (maxDim > 0 && (w > maxDim || h > maxDim)) {
-        DeleteObject(bmp);
-        WCHAR msg[160];
-        _snwprintf(msg, 160,
-                   L"图片尺寸 %d × %d 超出显卡纹理上限（单边最大 %d 像素），无法显示。",
-                   w, h, maxDim);
-        MessageBoxW(g.hwnd, msg, L"LiteView", MB_OK | MB_ICONWARNING);
-        return false;
-    }
-
-    if (g.bmp) DeleteObject(g.bmp);
-    g.mips.Clear();
-    if (resetRotation) g.rot = 0;
-    g.bmp = bmp;
-    g.w = w;
-    g.h = h;
-
-    // 直接引用 DIB 像素建 mip 链，上传后即可释放 CPU 副本
-    DIBSECTION ds = {};
-    if (GetObjectW(bmp, static_cast<int>(sizeof(ds)), &ds) == static_cast<int>(sizeof(ds)) &&
-        ds.dsBm.bmBits) {
-        g.mips.Build(ds.dsBm.bmBits, w, h, ds.dsBm.bmWidthBytes);
-    }
-    if (g_renderer.SetImage(g.mips)) {
-        g.mips.Clear();
-        DeleteObject(g.bmp);
-        g.bmp = nullptr;
-    }
-
-    if (refit) RecalcFit();
-    UpdateTitle();
-    InvalidateRect(g.hwnd, nullptr, FALSE);
-    return true;
-}
-
-static void ReloadAfterDeviceLoss()
-{
-    if (g.w <= 0) return;
-    std::wstring path = CurrentPath();
-    if (!path.empty()) LoadImage(path, false, false);
-}
-
-static void OpenPath(const std::wstring& path)
-{
-    std::wstring target = path;
-    DWORD attr = GetFileAttributesW(path.c_str());
-    if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) {
-        WIN32_FIND_DATAW fd;
-        HANDLE h = FindFirstFileW((path + L"\\*").c_str(), &fd);
-        if (h == INVALID_HANDLE_VALUE) return;
-        std::vector<std::wstring> names;
-        do {
-            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
-            if (IsImageFile(fd.cFileName)) names.push_back(fd.cFileName);
-        } while (FindNextFileW(h, &fd));
-        FindClose(h);
-        if (names.empty()) return;
-        std::sort(names.begin(), names.end(),
-                  [](const std::wstring& a, const std::wstring& b) {
-                      return StrCmpLogicalW(a.c_str(), b.c_str()) < 0;
-                  });
-        target = path + L"\\" + names.front();
-    }
-    BuildList(target);
-    if (LoadImage(target)) FitWindowToImage();
-}
-
-static void Step(int delta)
-{
-    if (g.files.empty()) return;
-    int next = g.index + delta;
-    if (next < 0 || next >= static_cast<int>(g.files.size())) return;
-    g.index = next;
-    if (!LoadImage(CurrentPath())) g.index -= delta; // 坏文件：静默回退
-}
-
 // ---------- 窗口行为 ----------
 
 static void ToggleTopmost()
@@ -629,27 +242,6 @@ static void ToggleFullscreen()
     }
     RecalcFit();
     InvalidateRect(g.hwnd, nullptr, FALSE);
-}
-
-// ---------- 绘制 ----------
-
-static void RenderFrame()
-{
-    ViewState v;
-    RECT rc = {};
-    GetClientRect(g.hwnd, &rc);
-    v.clientW = rc.right;
-    v.clientH = rc.bottom;
-    v.imageW = DispW();
-    v.imageH = DispH();
-    v.scale = g.scale;
-    v.offX = g.offX;
-    v.offY = g.offY;
-    v.rotation = g.rot;
-    v.sharpen = g.sharpen;
-    if (!g_renderer.Draw(v)) {
-        ReloadAfterDeviceLoss();
-    }
 }
 
 // ---------- 右键菜单 ----------
@@ -731,10 +323,6 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         DragAcceptFiles(hwnd, TRUE);
         return 0;
 
-    case WM_ERASEBKGND:
-        // 用窗口类背景刷（黑色）擦除，避免露出系统默认白底
-        return DefWindowProcW(hwnd, msg, wp, lp);
-
     case WM_PAINT: {
         PAINTSTRUCT ps;
         BeginPaint(hwnd, &ps);
@@ -744,13 +332,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     }
 
     case WM_SIZE:
-        if (g.w > 0) {
-            if (g.fit) RecalcFit();
-            else ClampOffsets();
-        }
-        if (g_renderer.IsReady()) {
-            g_renderer.Resize(LOWORD(lp), HIWORD(lp));
-        }
+        OnClientSizeChanged(LOWORD(lp), HIWORD(lp));
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
 
@@ -761,19 +343,14 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
 
-    case WM_DISPLAYCHANGE:
-        // 覆盖层或显示器切换分辨率/刷新率后，重算布局并重建后台缓冲
-        if (g.w > 0) {
-            if (g.fit) RecalcFit();
-            else ClampOffsets();
-            if (g_renderer.IsReady()) {
-                RECT rc = {};
-                GetClientRect(hwnd, &rc);
-                g_renderer.Resize(rc.right, rc.bottom);
-            }
-        }
+    case WM_DISPLAYCHANGE: {
+        // 覆盖层或显示器切换分辨率/刷新率后，重算布局
+        RECT rc = {};
+        GetClientRect(hwnd, &rc);
+        OnClientSizeChanged(rc.right, rc.bottom);
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
+    }
 
     case WM_ACTIVATEAPP:
         // 覆盖层关闭/窗口重新激活后强制补一帧，避免停留在旧画面
@@ -885,10 +462,6 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return DefWindowProcW(hwnd, msg, wp, lp);
 
     case WM_DESTROY:
-        if (g.bmp) {
-            DeleteObject(g.bmp);
-            g.bmp = nullptr;
-        }
         g_renderer.Shutdown();
         PostQuitMessage(0);
         return 0;
@@ -896,52 +469,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-// ---------- 帧时间基准（仅测试用，由环境变量开启） ----------
-
-static void WriteBenchReport(const std::vector<BenchSample>& samples)
-{
-    wchar_t path[MAX_PATH] = {};
-    DWORD n = GetEnvironmentVariableW(L"LITEVIEW_BENCH_OUT", path, MAX_PATH);
-    std::wstring out;
-    if (n > 0 && n < MAX_PATH) {
-        out = path;
-    } else {
-        wchar_t tmp[MAX_PATH] = {};
-        DWORD m = GetTempPathW(MAX_PATH, tmp);
-        if (m == 0 || m >= MAX_PATH) return;
-        out = std::wstring(tmp, m) + L"liteview_bench.json";
-    }
-
-    FILE* f = _wfopen(out.c_str(), L"wb");
-    if (!f) return;
-    std::fprintf(f, "{\n  \"image\": [%d, %d],\n  \"samples\": [\n", g.w, g.h);
-    for (size_t i = 0; i < samples.size(); ++i) {
-        std::fprintf(f, "    {\"client\": [%d, %d], \"mode\": \"%s\", \"ms\": %.3f}%s\n",
-                     samples[i].clientW, samples[i].clientH,
-                     samples[i].sharpen ? "sharp" : "smooth", samples[i].ms,
-                     i + 1 < samples.size() ? "," : "");
-    }
-    std::fprintf(f, "  ]\n}\n");
-    std::fclose(f);
-}
-
-// 返回 true 表示基准已完成且要求直接退出
-static bool MaybeRunBench()
-{
-    wchar_t on[8] = {};
-    if (GetEnvironmentVariableW(L"LITEVIEW_BENCH", on, 8) == 0 || on[0] == L'0') {
-        return false;
-    }
-    if (g.w <= 0) return false;
-
-    std::vector<BenchSample> samples;
-    if (!g_renderer.Bench(g.w, g.h, 24, &samples) || samples.empty()) return false;
-    WriteBenchReport(samples);
-
-    wchar_t quit[8] = {};
-    return GetEnvironmentVariableW(L"LITEVIEW_BENCH_EXIT", quit, 8) > 0 &&
-           quit[0] != L'0';
-}
+// ---------- 启动 ----------
 
 int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int)
 {
@@ -1014,8 +542,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int)
     // flip 交换链会保留隐藏窗口的最后一帧：先呈现首帧，显示时直接是图片
     RenderFrame();
 
-    const bool benchQuit = MaybeRunBench();
-    if (benchQuit) {
+    if (RunBench(g_renderer, g.w, g.h)) {
         DestroyWindow(hwnd);
         if (SUCCEEDED(co)) CoUninitialize();
         return 0;
@@ -1023,11 +550,6 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int)
 
     ShowWindow(hwnd, SW_SHOWNORMAL);
     UpdateWindow(hwnd);
-    ApplyDarkTitleBar(hwnd);
-
-#ifdef LV_TEST_INFO
-    ShowImageInfo();
-#endif
 
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {

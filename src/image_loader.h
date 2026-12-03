@@ -1,11 +1,14 @@
 #pragma once
 
-#include <windows.h>
+#include <cstdint>
+#include <vector>
 
-// 通过 WIC（Windows Imaging Component）解码任意系统支持格式的图片。
-// 成功时返回一个 32bpp 顶朝下的 DIB Section，可直接用于 GDI 绘制。
-bool LoadImageFromFile(const wchar_t* path,
-                       HBITMAP* outBitmap,
-                       int* outWidth,
-                       int* outHeight,
-                       bool* outHasAlpha);
+// WIC 解码结果：32bpp 预乘 Alpha 的 BGRA，自上而下，行距等于 width。
+struct DecodedImage {
+    std::vector<uint32_t> px;
+    int w = 0;
+    int h = 0;
+};
+
+// 通过 WIC 解码系统支持的任意格式，EXIF 方向已应用。
+bool DecodeImage(const wchar_t* path, DecodedImage* out);

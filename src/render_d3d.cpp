@@ -17,7 +17,7 @@ namespace {
 struct Params {
     float rect[4];
     float viewport[4];
-    float level[4];   // 选中 mip 的 w, h, lod, 0
+    float level[4];   // 选中 mip 的 w, h, lod, 旋转（0..3）
 };
 
 void WaitGpuQuery(ID3D11DeviceContext* ctx, ID3D11Query* query)

@@ -2,9 +2,9 @@
 
 只用 Win32 API，单文件绿色 exe。目标：JPEGView 级别的启动速度与内存占用，外加窗口置顶与零依赖分发；图形化设置仍在规划中。
 
-## 当前状态（1.5.0）
+## 当前状态（1.5.1）
 
-约 349 KB 单文件 exe（357,376 字节），Win32 + WIC + Direct3D 11，静态链接 CRT，不依赖任何第三方 DLL。已实现：
+约 344 KB 单文件 exe（352,256 字节），Win32 + WIC + Direct3D 11，静态链接 CRT，不依赖任何第三方 DLL。已实现：
 
 - WIC 解码：JPG / PNG / BMP / GIF / TIFF / ICO / WDP / JXR（WebP、HEIC、AVIF、JXL 需系统已装对应扩展）
 - EXIF 方向自动校正
@@ -153,14 +153,16 @@ LiteView/
 ├── res/LiteView.manifest
 ├── res/app.ico
 ├── res/icon.png
-├── src/main.cpp                      # 窗口、输入、快捷键、右键菜单
+├── src/main.cpp                      # 窗口过程、右键菜单、信息对话框、启动
+├── src/viewer.cpp|.h                 # 视图状态、布局/缩放/旋转、载入与导航
+├── src/bench.cpp|.h                  # 离屏帧时间基准（LITEVIEW_BENCH）
 ├── src/render_d3d.cpp|.h             # D3D11 设备、交换链、纹理、shader
-├── src/resample.cpp|.h               # MipChain（CPU 盒式降采样）
+├── src/resample.cpp|.h               # MipChain（持有 level 0，CPU 盒式降采样）
 ├── src/shaders.hlsl                  # GPU shader 源
 ├── src/shaders_generated.h           # 预编译 shader 字节码（勿手改）
 ├── src/assoc.cpp|.h                  # 文件关联登记与还原
-├── src/image_loader.cpp|.h           # WIC 解码 -> DIB Section
-├── src/selftest.cpp                  # 命令行解码自检
+├── src/image_loader.cpp|.h           # WIC 解码 -> 预乘 BGRA 像素
+├── src/selftest.cpp                  # 命令行解码与 mip 自检
 ├── tools/gen_shaders.cpp             # 从 HLSL 生成字节码头
 ├── tools/test.ps1                    # 原生测试：解码、启动计时、截图、报告
 ├── build.sh                          # mingw 直编，无 CMake / Ninja
@@ -227,6 +229,14 @@ LiteView/
 - 缩放上限由 16 倍提升到 256 倍，Shift + 滚轮档位同步扩展到 25600%
 - 新增 Lanczos3（缩小）/ Catmull-Rom（放大）重采样与 mip 链，默认平滑显示
 - 右键新增「锐化」勾选项，开启后全倍率使用最近邻
+
+### 1.5.1
+- 统一图像数据流：WIC 直接解码到自有像素缓冲，`MipChain` 持有 level 0 与各层，去掉 HBITMAP / DIB 中转和 GDI 依赖
+- 删除 `g.bmp` / `g.mips` 伪全局；上传后整条 mip 链随作用域释放
+- alpha 只在 mip 构建时统计一次；mip 改为四通道平均，预乘语义一致（黑底视觉不变）
+- 拆分 `main.cpp`：窗口/菜单/对话框、视图与载入、离屏基准分别归入 `main` / `viewer` / `bench`
+- 合并 `WM_SIZE` / `WM_DISPLAYCHANGE` 的尺寸处理；删除重复擦除、重复标题栏设置、调试残留与重复目录枚举
+- 行为、性能与外观不变
 
 ### 1.5.0
 - 呈现回到单一 flip-model（`FLIP_DISCARD`，2 缓冲）：窗口与全屏走同一条呈现路径，不再随全屏切换交换模型
