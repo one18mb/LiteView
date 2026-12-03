@@ -137,13 +137,14 @@ struct D3DRenderer::Impl {
             desc.SampleDesc.Count = 1;
             desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
             desc.Scaling = DXGI_SCALING_STRETCH;
+            // flip 保留隐藏窗口的最后一帧：启动时先在隐藏窗口呈现首帧，
+            // 窗口显示后直接就是图片，不会先露白底。
+            desc.BufferCount = 2;
+            desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+            // hwnd 交换链只接受不透明模式，预乘 alpha 仅限 composition 交换链
             desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
-            // 始终走 blt：DWM 负责合成，不进入 DirectFlip/MPO/VRR，
-            // 第三方覆盖层出现时不会发生独立扫描切换。
-            desc.BufferCount = 1;
-            desc.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
-            ok = SUCCEEDED(factory->CreateSwapChainForHwnd(dev, hwnd, &desc, nullptr,
-                                                           nullptr, &swap));
+            ok = SUCCEEDED(factory->CreateSwapChainForHwnd(
+                dev, hwnd, &desc, nullptr, nullptr, &swap));
         }
 
         if (factory) factory->Release();

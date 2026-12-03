@@ -1,6 +1,6 @@
-# LiteView 前端行为规范 v1.4.4
+# LiteView 前端行为规范 v1.5.0
 
-> 本文描述 LiteView 1.4.4 的实现，依据 `src/main.cpp`、`src/image_loader.cpp`、`src/render_d3d.cpp`、`src/shaders.hlsl`、`src/assoc.cpp` 整理。与代码冲突处以源码为准。
+> 本文描述 LiteView 1.5.0 的实现，依据 `src/main.cpp`、`src/image_loader.cpp`、`src/render_d3d.cpp`、`src/shaders.hlsl`、`src/assoc.cpp` 整理。与代码冲突处以源码为准。
 
 ## 0. 术语
 
@@ -192,7 +192,8 @@ Free ──← / → / 空格 / F11 / 右键「适应窗口」──>  Fit
 - 同尺寸切图复用同一张纹理；尺寸变化时释放旧纹理并调用 `IDXGIDevice3::Trim()` 回收闲置分配
 - 平滑与锐化都在 GPU 完成；含非 255 Alpha 的图按预乘 Alpha 与深色背景做 source-over 混合
 - 全不透明图关闭 Alpha 混合；目标矩形铺满客户区时跳过清屏
-- 交换链始终为 `DISCARD`/BLT（1 缓冲），由 DWM 合成，不进入 DirectFlip / MPO / VRR
+- 交换链为 `FLIP_DISCARD`（2 缓冲）；窗口隐藏时先呈现首帧，显示后直接是图片，不露白底
+- 全屏进入 DirectFlip / 独立扫描，DWM 暂停合成：驱动级覆盖层（如 Radeon Alt+R）可能不可见或卡住，并可能偶发局部花屏；应用层没有关闭 DirectFlip 的公开接口，建议关闭驱动内叠加或使用窗口模式
 - 显示模式变化、窗口重新激活时补一帧；设备丢失时重建交换链并重新上传图像
 - 上传前按设备特性级别检查纹理单边上限：FL11 为 16384，FL10 为 8192
 - 无位图缓冲池、无邻图预取、无缩略图缓存

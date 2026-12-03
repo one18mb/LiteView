@@ -1011,6 +1011,9 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int)
         return 1;
     }
 
+    // flip 交换链会保留隐藏窗口的最后一帧：先呈现首帧，显示时直接是图片
+    RenderFrame();
+
     const bool benchQuit = MaybeRunBench();
     if (benchQuit) {
         DestroyWindow(hwnd);
@@ -1018,7 +1021,6 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int)
         return 0;
     }
 
-    // 标准流程：窗口显示后由 WM_PAINT 绘制首帧，保证图像一定上屏
     ShowWindow(hwnd, SW_SHOWNORMAL);
     UpdateWindow(hwnd);
     ApplyDarkTitleBar(hwnd);
