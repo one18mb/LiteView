@@ -112,7 +112,16 @@ if (-not $NoGui) {
     Write-Host '== gui run =='
     $img = $images[0]
     $sw = [Diagnostics.Stopwatch]::StartNew()
-    $proc = Start-Process -FilePath $exeLocal -ArgumentList ('"' + $img + '"') -PassThru
+    # 刚复制到本地的 exe 可能被杀软扫描短暂锁定，重试几次
+    $proc = $null
+    for ($i = 0; $i -lt 5 -and $null -eq $proc; $i++) {
+        try {
+            $proc = Start-Process -FilePath $exeLocal -ArgumentList ('"' + $img + '"') -PassThru -ErrorAction Stop
+        } catch {
+            Start-Sleep -Milliseconds 600
+        }
+    }
+    if ($null -eq $proc) { throw 'cannot start LiteView.exe (file locked)' }
 
     while ($sw.Elapsed.TotalSeconds -lt $TimeoutSec) {
         Start-Sleep -Milliseconds 10
