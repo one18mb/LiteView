@@ -14,9 +14,14 @@ VSOut VSMain(uint id : SV_VertexID) {
     float2 px = gRect.xy + corner * gRect.zw;
     float2 ndc = float2(px.x / gViewport.x * 2.0 - 1.0,
                         1.0 - px.y / gViewport.y * 2.0);
+    uint rot = (uint)gLevel.w;
+    float2 uv = corner;
+    if (rot == 1) uv = float2(corner.y, 1.0 - corner.x);          // 顺时针 90°
+    else if (rot == 2) uv = float2(1.0 - corner.x, 1.0 - corner.y); // 180°
+    else if (rot == 3) uv = float2(1.0 - corner.y, corner.x);      // 逆时针 90°
     VSOut o;
     o.pos = float4(ndc, 0.0, 1.0);
-    o.uv = corner;
+    o.uv = uv;
     return o;
 }
 

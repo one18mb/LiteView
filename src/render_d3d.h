@@ -6,14 +6,20 @@
 
 #include "resample.h"
 
+// 客户区深色背景；标题栏颜色与它保持一致
+constexpr int kCanvasR = 0;
+constexpr int kCanvasG = 0;
+constexpr int kCanvasB = 0;
+
 struct ViewState {
     int clientW = 0;
     int clientH = 0;
-    int imageW = 0;
+    int imageW = 0;   // 已应用旋转后的显示宽
     int imageH = 0;
     double scale = 1.0;
     int offX = 0;
     int offY = 0;
+    int rotation = 0; // 0/1/2/3 = 0°/90°/180°/270°（顺时针）
     bool sharpen = false;
 };
 

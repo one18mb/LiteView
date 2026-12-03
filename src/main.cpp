@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <dwmapi.h>
 #include <objbase.h>
 #include <shellapi.h>
 #include <shlwapi.h>
@@ -35,6 +36,9 @@ static const UINT kIdInfo = 6;
 static const UINT kIdAssoc = 8;
 static const UINT kIdFullscreen = 7;
 static const UINT kIdSharp = 9;
+static const UINT kIdDefaultSize = 10;
+static const UINT kIdRotateCW = 11;
+static const UINT kIdRotateCCW = 12;
 
 static const int IDD_INFO = 101;
 static const int IDC_INFO_TEXT = 1001;
@@ -50,6 +54,7 @@ struct Viewer {
     bool topmost = false;
     bool fullscreen = false;
     bool sharpen = false;
+    int rot = 0;   // 0/1/2/3 = 0°/90°/180°/270°，仅当前图有效
     MipChain mips;
     LONG savedStyle = 0;
     RECT savedRect = {};
@@ -88,6 +93,33 @@ static int MinClientPx()
     return static_cast<int>(kMinClientPx * (static_cast<double>(dpi) / 96.0));
 }
 
+// 旋转 90°/270° 时显示宽高互换
+static int DispW()
+{
+    return (g.rot & 1) ? g.h : g.w;
+}
+
+static int DispH()
+{
+    return (g.rot & 1) ? g.w : g.h;
+}
+
+static void ApplyDarkTitleBar(HWND hwnd)
+{
+    BOOL dark = TRUE;
+    if (FAILED(DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark,
+                                     sizeof(dark)))) {
+        DwmSetWindowAttribute(hwnd, 19, &dark, sizeof(dark));  // 1809~1909
+    }
+
+    // Win11 才能按颜色覆盖；旧系统设置失败不影响深色标题栏
+    const COLORREF caption = RGB(kCanvasR, kCanvasG, kCanvasB);
+    DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &caption, sizeof(caption));
+    const COLORREF text = RGB(238, 238, 242);
+    DwmSetWindowAttribute(hwnd, DWMWA_TEXT_COLOR, &text, sizeof(text));
+    DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &caption, sizeof(caption));
+}
+
 static std::wstring CurrentPath()
 {
     if (g.index < 0 || g.index >= static_cast<int>(g.files.size())) return std::wstring();
@@ -114,8 +146,8 @@ static void CenterOffsets()
 {
     RECT rc;
     GetClientRect(g.hwnd, &rc);
-    int dw = static_cast<int>(lround(g.w * g.scale));
-    int dh = static_cast<int>(lround(g.h * g.scale));
+    int dw = static_cast<int>(lround(DispW() * g.scale));
+    int dh = static_cast<int>(lround(DispH() * g.scale));
     g.offX = (rc.right - dw) / 2;
     g.offY = (rc.bottom - dh) / 2;
 }
@@ -125,8 +157,8 @@ static void ClampOffsets()
     RECT rc;
     GetClientRect(g.hwnd, &rc);
     int cw = rc.right, ch = rc.bottom;
-    int dw = static_cast<int>(lround(g.w * g.scale));
-    int dh = static_cast<int>(lround(g.h * g.scale));
+    int dw = static_cast<int>(lround(DispW() * g.scale));
+    int dh = static_cast<int>(lround(DispH() * g.scale));
 
     if (dw <= cw) {
         g.offX = (cw - dw) / 2;
@@ -144,12 +176,12 @@ static void ClampOffsets()
 
 static void RecalcFit()
 {
-    if (g.w <= 0 || g.h <= 0) return;
+    if (DispW() <= 0 || DispH() <= 0) return;
     RECT rc;
     GetClientRect(g.hwnd, &rc);
     if (rc.right <= 0 || rc.bottom <= 0) return;
-    double s = std::min(static_cast<double>(rc.right) / g.w,
-                        static_cast<double>(rc.bottom) / g.h);
+    double s = std::min(static_cast<double>(rc.right) / DispW(),
+                        static_cast<double>(rc.bottom) / DispH());
     g.scale = std::min(s, kMaxScale);
     g.fit = true;
     CenterOffsets();
@@ -196,7 +228,7 @@ static void LadderStep(int dir, POINT anchor)
 
 static void FitWindowToImage()
 {
-    if (g.w <= 0 || g.h <= 0) return;
+    if (DispW() <= 0 || DispH() <= 0) return;
 
     if (g.fullscreen) {
         RecalcFit();
@@ -216,18 +248,20 @@ static void FitWindowToImage()
     int maxCH = (mi.rcWork.bottom - mi.rcWork.top) - chh;
     int minC = MinClientPx();
 
+    const int iw = DispW();
+    const int ih = DispH();
     int cw = 0, ch = 0;
-    if (g.w > maxCW || g.h > maxCH) {
+    if (iw > maxCW || ih > maxCH) {
         // 有一边超出屏幕：两边按同一比例缩小，窗口跟着图走，避免窗口与图像比例不一致
-        double s = std::min(static_cast<double>(maxCW) / g.w,
-                            static_cast<double>(maxCH) / g.h);
-        cw = static_cast<int>(lround(g.w * s));
-        ch = static_cast<int>(lround(g.h * s));
+        double s = std::min(static_cast<double>(maxCW) / iw,
+                            static_cast<double>(maxCH) / ih);
+        cw = static_cast<int>(lround(iw * s));
+        ch = static_cast<int>(lround(ih * s));
         if (cw < minC) cw = minC;
         if (ch < minC) ch = minC;
     } else {
-        cw = g.w < minC ? minC : g.w;
-        ch = g.h < minC ? minC : g.h;
+        cw = iw < minC ? minC : iw;
+        ch = ih < minC ? minC : ih;
     }
 
     int outerW = cw + chw;
@@ -239,6 +273,21 @@ static void FitWindowToImage()
                  SWP_NOZORDER | SWP_NOACTIVATE);
     RecalcFit();
     InvalidateRect(g.hwnd, nullptr, FALSE);
+}
+
+// 仅旋转当前显示，不改文件；切图后由 LoadImage 复位
+static void RotateImage(int dir)
+{
+    if (g.w <= 0 || g.h <= 0) return;
+    g.rot = (g.rot + (dir > 0 ? 1 : 3)) & 3;
+    if (g.fit) {
+        RecalcFit();
+    } else {
+        CenterOffsets();
+        ClampOffsets();
+    }
+    InvalidateRect(g.hwnd, nullptr, FALSE);
+    UpdateWindow(g.hwnd);
 }
 
 // ---------- 标题与信息 ----------
@@ -456,7 +505,8 @@ static void BuildList(const std::wstring& fullPath)
     }
 }
 
-static bool LoadImage(const std::wstring& path, bool refit = true)
+static bool LoadImage(const std::wstring& path, bool refit = true,
+                      bool resetRotation = true)
 {
     HBITMAP bmp = nullptr;
     int w = 0, h = 0;
@@ -477,6 +527,7 @@ static bool LoadImage(const std::wstring& path, bool refit = true)
 
     if (g.bmp) DeleteObject(g.bmp);
     g.mips.Clear();
+    if (resetRotation) g.rot = 0;
     g.bmp = bmp;
     g.w = w;
     g.h = h;
@@ -503,7 +554,7 @@ static void ReloadAfterDeviceLoss()
 {
     if (g.w <= 0) return;
     std::wstring path = CurrentPath();
-    if (!path.empty()) LoadImage(path, false);
+    if (!path.empty()) LoadImage(path, false, false);
 }
 
 static void OpenPath(const std::wstring& path)
@@ -589,11 +640,12 @@ static void RenderFrame()
     GetClientRect(g.hwnd, &rc);
     v.clientW = rc.right;
     v.clientH = rc.bottom;
-    v.imageW = g.w;
-    v.imageH = g.h;
+    v.imageW = DispW();
+    v.imageH = DispH();
     v.scale = g.scale;
     v.offX = g.offX;
     v.offY = g.offY;
+    v.rotation = g.rot;
     v.sharpen = g.sharpen;
     if (!g_renderer.Draw(v)) {
         ReloadAfterDeviceLoss();
@@ -605,14 +657,17 @@ static void RenderFrame()
 static void ShowContextMenu(HWND hwnd)
 {
     HMENU menu = CreatePopupMenu();
-    AppendMenuW(menu, MF_STRING | (g.topmost ? MF_CHECKED : 0), kIdTopmost, L"置顶");
-    AppendMenuW(menu, MF_STRING | (g.fullscreen ? MF_CHECKED : 0), kIdFullscreen, L"全屏");
+    AppendMenuW(menu, MF_STRING | (g.topmost ? MF_CHECKED : 0), kIdTopmost, L"置顶(F12)");
+    AppendMenuW(menu, MF_STRING | (g.fullscreen ? MF_CHECKED : 0), kIdFullscreen, L"全屏(F11)");
     AppendMenuW(menu, MF_STRING | (g.sharpen ? MF_CHECKED : 0), kIdSharp, L"锐化");
-    AppendMenuW(menu, MF_STRING, kIdPrev, L"上一张");
-    AppendMenuW(menu, MF_STRING, kIdNext, L"下一张");
+    AppendMenuW(menu, MF_STRING, kIdPrev, L"上一张(←)");
+    AppendMenuW(menu, MF_STRING, kIdNext, L"下一张(→)");
+    AppendMenuW(menu, MF_STRING, kIdRotateCW, L"顺时转(↑)");
+    AppendMenuW(menu, MF_STRING, kIdRotateCCW, L"逆时转(↓)");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kIdFit, L"适应窗口");
     AppendMenuW(menu, MF_STRING, kIdActual, L"原始大小");
+    AppendMenuW(menu, MF_STRING, kIdDefaultSize, L"默认大小(空格)");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kIdInfo, L"图片信息");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -636,6 +691,8 @@ static void ShowContextMenu(HWND hwnd)
         break;
     case kIdPrev:    Step(-1); break;
     case kIdNext:    Step(1); break;
+    case kIdRotateCW:  RotateImage(1); break;
+    case kIdRotateCCW: RotateImage(-1); break;
     case kIdFit:
         // 只改图：把图像适配到当前窗口，不动窗口
         RecalcFit();
@@ -650,6 +707,7 @@ static void ShowContextMenu(HWND hwnd)
         SetScale(1.0, center);
         break;
     }
+    case kIdDefaultSize: FitWindowToImage(); break;
     case kIdInfo:    ShowImageInfo(); break;
     case kIdAssoc:
         if (AssocIsRegistered()) {
@@ -669,6 +727,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     switch (msg) {
     case WM_CREATE:
         g.hwnd = hwnd;
+        ApplyDarkTitleBar(hwnd);
         DragAcceptFiles(hwnd, TRUE);
         return 0;
 
@@ -811,6 +870,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         switch (wp) {
         case VK_LEFT:  Step(-1); return 0;
         case VK_RIGHT: Step(1); return 0;
+        case VK_UP:    RotateImage(1); return 0;
+        case VK_DOWN:  RotateImage(-1); return 0;
         case VK_SPACE: FitWindowToImage(); return 0;
         case VK_F11:   ToggleFullscreen(); return 0;
         case VK_F12:   ToggleTopmost(); return 0;
@@ -953,6 +1014,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int)
 
     ShowWindow(hwnd, SW_SHOWNORMAL);
     UpdateWindow(hwnd);
+    ApplyDarkTitleBar(hwnd);
 
 #ifdef LV_TEST_INFO
     ShowImageInfo();

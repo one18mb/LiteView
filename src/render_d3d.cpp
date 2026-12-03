@@ -247,15 +247,21 @@ struct D3DRenderer::Impl {
         const bool fullCover = drawable && opaque && view.offX <= 0 && view.offY <= 0 &&
                                view.offX + dw >= cw && view.offY + dh >= ch;
         if (!fullCover) {
-            const float clear[4] = { 0.11f, 0.11f, 0.12f, 1.0f };
+            const float clear[4] = { kCanvasR / 255.0f, kCanvasG / 255.0f,
+                                     kCanvasB / 255.0f, 1.0f };
             ctx->ClearRenderTargetView(target, clear);
         }
         if (!drawable) return false;
 
+        const int rotation = ((view.rotation % 4) + 4) % 4;
+
         // 层与层尺寸由 CPU 统一选，与 mip 链的实际尺寸一致
         int lod = 0;
-        const double srcStep = std::max(static_cast<double>(texW) / dw,
-                                        static_cast<double>(texH) / dh);
+        const double srcStep = (rotation & 1)
+            ? std::max(static_cast<double>(texW) / dh,
+                       static_cast<double>(texH) / dw)
+            : std::max(static_cast<double>(texW) / dw,
+                       static_cast<double>(texH) / dh);
         if (srcStep > 1.0) {
             lod = static_cast<int>(std::floor(std::log2(srcStep)));
             if (lod > mipCount - 1) lod = mipCount - 1;
@@ -270,7 +276,8 @@ struct D3DRenderer::Impl {
 
         // 100% 且目标尺寸等于源尺寸：双三次权重退化为原位取值
         const bool exact = !view.sharpen && view.scale == 1.0 &&
-                           dw == texW && dh == texH;
+                           ((rotation & 1) ? (dw == texH && dh == texW)
+                                           : (dw == texW && dh == texH));
         ID3D11PixelShader* ps = exact ? psExact : (view.sharpen ? psSharp : psSmooth);
 
         Params p = {};
@@ -283,6 +290,7 @@ struct D3DRenderer::Impl {
         p.level[0] = static_cast<float>(lw);
         p.level[1] = static_cast<float>(lh);
         p.level[2] = static_cast<float>(lod);
+        p.level[3] = static_cast<float>(rotation);
 
         D3D11_MAPPED_SUBRESOURCE ms = {};
         if (SUCCEEDED(ctx->Map(cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
