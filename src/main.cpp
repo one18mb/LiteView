@@ -42,7 +42,11 @@ static const int IDC_ABOUT_QR = 1002;
 static const int IDC_ABOUT_LINK = 1003;
 static const int IDC_ABOUT_VERSION = 1004;
 static const int IDC_ABOUT_COPYRIGHT = 1005;
+static const int IDC_ABOUT_AUTHOR = 1006;
 static const int IDB_DONATE = 201;
+
+static const wchar_t kProjectUrl[] = L"https://github.com/one18mb/LiteView";
+static const wchar_t kCopyrightText[] = L"Copyright © 2026 one18mb. MIT License.";
 
 static HINSTANCE g_inst = nullptr;
 static std::wstring g_infoText;
@@ -225,18 +229,18 @@ static std::wstring AppVersionText()
 
     DWORD handle = 0;
     DWORD size = GetFileVersionInfoSizeW(path, &handle);
-    if (!size) return L"版本";
+    if (!size) return L"未知";
     std::vector<BYTE> buf(size);
-    if (!GetFileVersionInfoW(path, 0, size, buf.data())) return L"版本";
+    if (!GetFileVersionInfoW(path, 0, size, buf.data())) return L"未知";
 
     VS_FIXEDFILEINFO* info = nullptr;
     UINT len = 0;
     if (!VerQueryValueW(buf.data(), L"\\", reinterpret_cast<void**>(&info), &len) || !info) {
-        return L"版本";
+        return L"未知";
     }
 
     wchar_t text[64];
-    _snwprintf(text, 64, L"版本 %u.%u.%u",
+    _snwprintf(text, 64, L"%u.%u.%u",
                HIWORD(info->dwFileVersionMS), LOWORD(info->dwFileVersionMS),
                HIWORD(info->dwFileVersionLS));
     return text;
@@ -245,23 +249,54 @@ static std::wstring AppVersionText()
 static void LayoutAboutDialog(HWND dlg)
 {
     HWND qr = GetDlgItem(dlg, IDC_ABOUT_QR);
+    HWND version = GetDlgItem(dlg, IDC_ABOUT_VERSION);
+    HWND author = GetDlgItem(dlg, IDC_ABOUT_AUTHOR);
+    HWND link = GetDlgItem(dlg, IDC_ABOUT_LINK);
     HWND copy = GetDlgItem(dlg, IDC_ABOUT_COPYRIGHT);
-    if (!qr || !copy || !g_aboutBmp) return;
+    if (!qr || !version || !author || !link || !copy || !g_aboutBmp) return;
 
     BITMAP bm = {};
     if (GetObjectW(g_aboutBmp, sizeof(bm), &bm) != sizeof(bm)) return;
     if (bm.bmWidth <= 0 || bm.bmHeight <= 0) return;
 
-    RECT client = {};
-    GetClientRect(dlg, &client);
+    RECT unit = { 0, 0, 12, 12 };
+    MapDialogRect(dlg, &unit);
+    const int marginX = unit.right;
+
+    // 用对话框字体量出标签列、链接与版权的实际宽度
+    HDC dc = GetDC(dlg);
+    HFONT font = reinterpret_cast<HFONT>(SendMessageW(version, WM_GETFONT, 0, 0));
+    HGDIOBJ oldFont = font ? SelectObject(dc, font) : nullptr;
+
+    SIZE labelSize = {};
+    GetTextExtentPoint32W(dc, L"版本：", 3, &labelSize);
+    SIZE linkSize = {};
+    GetTextExtentPoint32W(dc, kProjectUrl, lstrlenW(kProjectUrl), &linkSize);
+    SIZE copySize = {};
+    GetTextExtentPoint32W(dc, kCopyrightText, lstrlenW(kCopyrightText), &copySize);
+
+    if (oldFont) SelectObject(dc, oldFont);
+    ReleaseDC(dlg, dc);
+
+    // 三行 k:v 共用同一列起点，值一律左对齐
+    const int valueX = marginX + labelSize.cx + 6;
+    const int valueW = linkSize.cx + 2;
+    HWND values[] = { version, author, link };
+    for (HWND wnd : values) {
+        RECT r = {};
+        GetWindowRect(wnd, &r);
+        MapWindowPoints(HWND_DESKTOP, dlg, reinterpret_cast<POINT*>(&r), 2);
+        SetWindowPos(wnd, nullptr, valueX, r.top, valueW, r.bottom - r.top,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+    }
 
     RECT rq = {};
     GetWindowRect(qr, &rq);
     MapWindowPoints(HWND_DESKTOP, dlg, reinterpret_cast<POINT*>(&rq), 2);
 
-    // 二维码按位图实际像素居中，不用 SS_CENTERIMAGE 撑出白框
-    SetWindowPos(qr, nullptr, (client.right - bm.bmWidth) / 2, rq.top,
-                 bm.bmWidth, bm.bmHeight, SWP_NOZORDER | SWP_NOACTIVATE);
+    // 二维码左边缘与文字对齐，控件贴合位图实际像素
+    SetWindowPos(qr, nullptr, marginX, rq.top, bm.bmWidth, bm.bmHeight,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
 
     RECT rc = {};
     GetWindowRect(copy, &rc);
@@ -270,11 +305,18 @@ static void LayoutAboutDialog(HWND dlg)
     SetWindowPos(copy, nullptr, rc.left, copyTop, rc.right - rc.left, rc.bottom - rc.top,
                  SWP_NOZORDER | SWP_NOACTIVATE);
 
-    // 按内容收紧高度，并在所有者显示器工作区重新居中
+    // 宽度取最宽的一行，左右边距相同；高度按内容收紧
+    int contentRight = marginX + bm.bmWidth;
+    if (valueX + valueW > contentRight) contentRight = valueX + valueW;
+    if (rc.left + copySize.cx > contentRight) contentRight = rc.left + copySize.cx;
+
+    RECT client = {};
+    GetClientRect(dlg, &client);
     RECT wnd = {};
     GetWindowRect(dlg, &wnd);
+    const int ncWidth = (wnd.right - wnd.left) - client.right;
     const int ncHeight = (wnd.bottom - wnd.top) - client.bottom;
-    const int width = wnd.right - wnd.left;
+    const int width = contentRight + marginX + ncWidth;
     const int height = copyTop + (rc.bottom - rc.top) + 10 + ncHeight;
 
     HWND owner = GetParent(dlg);
@@ -312,9 +354,8 @@ static INT_PTR CALLBACK AboutDlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         switch (LOWORD(wp)) {
         case IDC_ABOUT_LINK:
             if (HIWORD(wp) == STN_CLICKED) {
-                ShellExecuteW(nullptr, L"open",
-                              L"https://github.com/one18mb/LiteView",
-                              nullptr, nullptr, SW_SHOWNORMAL);
+                ShellExecuteW(nullptr, L"open", kProjectUrl, nullptr, nullptr,
+                              SW_SHOWNORMAL);
                 return TRUE;
             }
             break;

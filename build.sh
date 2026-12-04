@@ -40,11 +40,11 @@ mkdir -p "$OUT"
     -ld3d11 -ldxgi -ldxguid -ldwmapi -lversion \
     -luser32 -lgdi32 -lole32 -lshell32 -lshlwapi -ladvapi32
 
-# 只去掉 DWARF，再丢弃局部符号，保留全局符号表（约 483 KB）
+# 只去掉 DWARF，再丢弃局部符号，保留全局符号表（约 484 KB）
 "$STRIP" --strip-debug "$OUT/LiteView.exe"
 "$STRIP" -x "$OUT/LiteView.exe"
 
-# untrusted 版：完全剥离符号（约 320 KB）。部分杀软会对 stripped 版本误报，单独命名。
+# untrusted 版：完全剥离符号（约 322 KB）。部分杀软会对 stripped 版本误报，单独命名。
 "$CXX" "${CXXFLAGS[@]}" \
     src/main.cpp src/viewer.cpp src/bench.cpp \
     src/image_loader.cpp src/assoc.cpp src/resample.cpp src/render_d3d.cpp \
