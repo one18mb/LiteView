@@ -7,6 +7,7 @@ cd "$(dirname "$0")"
 
 CXX="${CXX:-x86_64-w64-mingw32-g++}"
 RC="${RC:-x86_64-w64-mingw32-windres}"
+STRIP="${STRIP:-x86_64-w64-mingw32-strip}"
 OUT=build
 
 if [ "${1:-}" = "clean" ]; then
@@ -15,9 +16,16 @@ if [ "${1:-}" = "clean" ]; then
     exit 0
 fi
 
-CXXFLAGS=(-std=c++17 -O2 -Wall -Wextra -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00)
-LDFLAGS=(-static -static-libgcc -static-libstdc++ -s
-         -Wl,--nxcompat -Wl,--dynamicbase -Wl,--high-entropy-va)
+CXXFLAGS=(-std=c++17 -O2 -Wall -Wextra -ffunction-sections -fdata-sections \
+          -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00)
+# 不剥符号表：部分杀软（如 360 QVM）会把“较大且完全 stripped 的 MinGW PE”判为可疑。
+# 链接后用 --gc-sections 裁掉未用代码，再只删 DWARF 与局部符号，保留全局符号表。
+# 符号不进内存，运行性能不变。
+LDFLAGS=(-static -static-libgcc -static-libstdc++ \
+         -Wl,--nxcompat -Wl,--dynamicbase -Wl,--high-entropy-va \
+         -Wl,--major-os-version,6 -Wl,--minor-os-version,0 \
+         -Wl,--major-subsystem-version,6 -Wl,--minor-subsystem-version,0 \
+         -Wl,--gc-sections)
 
 mkdir -p "$OUT"
 
@@ -32,8 +40,21 @@ mkdir -p "$OUT"
     -ld3d11 -ldxgi -ldxguid -ldwmapi \
     -luser32 -lgdi32 -lole32 -lshell32 -lshlwapi -ladvapi32
 
+# 只去掉 DWARF，再丢弃局部符号，保留全局符号表（约 474 KB）
+"$STRIP" --strip-debug "$OUT/LiteView.exe"
+"$STRIP" -x "$OUT/LiteView.exe"
+
+# 极简版：完全剥离符号（约 314 KB）。部分杀软会对 stripped 版本误报，单独命名。
+"$CXX" "${CXXFLAGS[@]}" \
+    src/main.cpp src/viewer.cpp src/bench.cpp \
+    src/image_loader.cpp src/assoc.cpp src/resample.cpp src/render_d3d.cpp \
+    "$OUT/LiteView.res.o" \
+    -o "$OUT/LiteView-min.exe" -mwindows "${LDFLAGS[@]}" -s \
+    -ld3d11 -ldxgi -ldxguid -ldwmapi \
+    -luser32 -lgdi32 -lole32 -lshell32 -lshlwapi -ladvapi32
+
 "$CXX" "${CXXFLAGS[@]}" src/selftest.cpp src/image_loader.cpp src/resample.cpp \
-    -o "$OUT/LiteViewSelfTest.exe" "${LDFLAGS[@]}" \
+    -o "$OUT/LiteViewSelfTest.exe" "${LDFLAGS[@]}" -s \
     -luser32 -lgdi32 -lole32 -lpsapi
 
 ls -lh "$OUT"/*.exe

@@ -1,6 +1,6 @@
-# 看图（LiteView）前端行为规范 v1.5.2
+# 看图（LiteView）前端行为规范 v1.5.3
 
-> 本文描述看图 1.5.2 的实现，依据 `src/main.cpp`、`src/viewer.cpp`、`src/bench.cpp`、`src/image_loader.cpp`、`src/render_d3d.cpp`、`src/shaders.hlsl`、`src/assoc.cpp` 整理。与代码冲突处以源码为准。
+> 本文描述看图 1.5.3 的实现，依据 `src/main.cpp`、`src/viewer.cpp`、`src/bench.cpp`、`src/image_loader.cpp`、`src/render_d3d.cpp`、`src/shaders.hlsl`、`src/assoc.cpp` 整理。与代码冲突处以源码为准。
 
 ## 0. 术语
 
