@@ -12,23 +12,25 @@ BEGIN
     CONTROL "", 1001, "EDIT", ES_MULTILINE | ES_READONLY | ES_NOHIDESEL | ES_AUTOHSCROLL | WS_CHILD | WS_VISIBLE, 8, 8, 184, 40, 0x200
 END
 
-102 DIALOGEX 0, 0, 240, 280
+102 DIALOGEX 0, 0, 240, 222
 STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "关于"
 FONT 9, "Microsoft YaHei UI", 400, 0, 0x1
 BEGIN
-    LTEXT           "看图 (LiteView)", -1, 12, 10, 216, 12
-    LTEXT           "版本", 1004, 12, 26, 216, 10
-    LTEXT           "作者：one18mb", -1, 12, 42, 216, 10
-    LTEXT           "源码：https://github.com/one18mb/LiteView", 1003, 12, 58, 216, 10, SS_NOTIFY
-    LTEXT           "微信扫码打赏", -1, 12, 76, 216, 10
-    CONTROL         "", 1002, "STATIC", SS_BITMAP | SS_CENTERIMAGE | WS_CHILD | WS_VISIBLE, 30, 90, 180, 180
+    LTEXT           "看图 (LiteView)", -1, 12, 8, 216, 12
+    LTEXT           "版本", 1004, 12, 21, 216, 10
+    LTEXT           "作者：one18mb", -1, 12, 31, 216, 10
+    LTEXT           "源码：", -1, 12, 41, 26, 10
+    LTEXT           "https://github.com/one18mb/LiteView", 1003, 38, 41, 190, 10, SS_NOTIFY
+    LTEXT           "微信扫码打赏", -1, 12, 53, 216, 10
+    CONTROL         "", 1002, "STATIC", SS_BITMAP | WS_CHILD | WS_VISIBLE, 30, 66, 180, 134
+    LTEXT           "Copyright © 2026 one18mb. MIT License.", 1005, 12, 206, 216, 10
 END
 
 
 1 VERSIONINFO
-FILEVERSION     1,6,0,0
-PRODUCTVERSION  1,6,0,0
+FILEVERSION     1,6,1,0
+PRODUCTVERSION  1,6,1,0
 FILEFLAGSMASK   0x3fL
 FILEFLAGS       0x0L
 FILEOS          0x40004L
@@ -41,12 +43,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "one18mb"
             VALUE "FileDescription",  "看图"
-            VALUE "FileVersion",      "1.6.0.0"
+            VALUE "FileVersion",      "1.6.1.0"
             VALUE "InternalName",     "LiteView"
             VALUE "LegalCopyright",   "Copyright (C) 2026 one18mb. Licensed under the MIT License."
             VALUE "OriginalFilename", "LiteView.exe"
             VALUE "ProductName",      "看图"
-            VALUE "ProductVersion",   "1.6.0.0"
+            VALUE "ProductVersion",   "1.6.1.0"
             VALUE "Comments",         "看图：单文件 Win32 图片查看器。https://github.com/one18mb/LiteView"
         END
     END

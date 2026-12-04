@@ -1,6 +1,6 @@
-# 看图（LiteView）前端行为规范 v1.6.0
+# 看图（LiteView）前端行为规范 v1.6.1
 
-> 本文描述看图 1.6.0 的实现，依据 `src/main.cpp`、`src/viewer.cpp`、`src/bench.cpp`、`src/image_loader.cpp`、`src/render_d3d.cpp`、`src/shaders.hlsl`、`src/assoc.cpp` 整理。与代码冲突处以源码为准。
+> 本文描述看图 1.6.1 的实现，依据 `src/main.cpp`、`src/viewer.cpp`、`src/bench.cpp`、`src/image_loader.cpp`、`src/render_d3d.cpp`、`src/shaders.hlsl`、`src/assoc.cpp` 整理。与代码冲突处以源码为准。
 
 ## 0. 术语
 
@@ -186,10 +186,11 @@ Free ──← / → / 空格 / F11 / 右键「适应窗口」──>  Fit
 
 ### 4.4 关于
 
-- 模态对话框，240×280 DLU，无底部按钮；标题栏 × 或 `ESC` 关闭
-- 内容自上而下：`看图 (LiteView)`、版本（运行时从 exe 版本资源读取 `主.次.修订`）、`作者：one18mb`、`源码：https://github.com/one18mb/LiteView`、`微信扫码打赏`、打赏码
-- 源码一行是 `SS_NOTIFY` 静态文本，蓝色显示，鼠标点击调用系统默认浏览器打开项目主页
+- 模态对话框，模板 240×222 DLU，文本行距 10 DLU；无底部按钮，标题栏 × 或 `ESC` 关闭
+- 内容自上而下：`看图 (LiteView)`、版本（运行时从 exe 版本资源读取 `主.次.修订`）、`作者：one18mb`、`源码：` + 链接、`微信扫码打赏`、打赏码、版权声明
+- `源码：` 是普通静态文本，只有后面的 URL（`SS_NOTIFY`）为蓝色可点击；点击调用系统默认浏览器打开项目主页
 - 打赏码以 `RCDATA` 资源内嵌：134×134 1-bit PNG（1,091 字节）；运行时由 WIC 解码为 32bpp DIB，最近邻 2× 放大到 268×268 显示，资源本身不放大
+- `WM_INITDIALOG` 按位图实际像素（268×268）居中摆放二维码控件，再把版权行移到二维码下方 8 px，并按内容收紧窗口高度、在所有者显示器工作区居中；不使用 `SS_CENTERIMAGE`，避免控件大于位图时露出白框
 - 关闭时释放对话框持有的位图
 
 ## 5. 解码与上传（当前）

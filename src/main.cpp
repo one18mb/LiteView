@@ -41,6 +41,7 @@ static const int IDD_ABOUT = 102;
 static const int IDC_ABOUT_QR = 1002;
 static const int IDC_ABOUT_LINK = 1003;
 static const int IDC_ABOUT_VERSION = 1004;
+static const int IDC_ABOUT_COPYRIGHT = 1005;
 static const int IDB_DONATE = 201;
 
 static HINSTANCE g_inst = nullptr;
@@ -241,6 +242,50 @@ static std::wstring AppVersionText()
     return text;
 }
 
+static void LayoutAboutDialog(HWND dlg)
+{
+    HWND qr = GetDlgItem(dlg, IDC_ABOUT_QR);
+    HWND copy = GetDlgItem(dlg, IDC_ABOUT_COPYRIGHT);
+    if (!qr || !copy || !g_aboutBmp) return;
+
+    BITMAP bm = {};
+    if (GetObjectW(g_aboutBmp, sizeof(bm), &bm) != sizeof(bm)) return;
+    if (bm.bmWidth <= 0 || bm.bmHeight <= 0) return;
+
+    RECT client = {};
+    GetClientRect(dlg, &client);
+
+    RECT rq = {};
+    GetWindowRect(qr, &rq);
+    MapWindowPoints(HWND_DESKTOP, dlg, reinterpret_cast<POINT*>(&rq), 2);
+
+    // 二维码按位图实际像素居中，不用 SS_CENTERIMAGE 撑出白框
+    SetWindowPos(qr, nullptr, (client.right - bm.bmWidth) / 2, rq.top,
+                 bm.bmWidth, bm.bmHeight, SWP_NOZORDER | SWP_NOACTIVATE);
+
+    RECT rc = {};
+    GetWindowRect(copy, &rc);
+    MapWindowPoints(HWND_DESKTOP, dlg, reinterpret_cast<POINT*>(&rc), 2);
+    const int copyTop = rq.top + bm.bmHeight + 8;
+    SetWindowPos(copy, nullptr, rc.left, copyTop, rc.right - rc.left, rc.bottom - rc.top,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+
+    // 按内容收紧高度，并在所有者显示器工作区重新居中
+    RECT wnd = {};
+    GetWindowRect(dlg, &wnd);
+    const int ncHeight = (wnd.bottom - wnd.top) - client.bottom;
+    const int width = wnd.right - wnd.left;
+    const int height = copyTop + (rc.bottom - rc.top) + 10 + ncHeight;
+
+    HWND owner = GetParent(dlg);
+    MONITORINFO mi = {};
+    mi.cbSize = sizeof(mi);
+    GetMonitorInfoW(MonitorFromWindow(owner ? owner : dlg, MONITOR_DEFAULTTONEAREST), &mi);
+    const int x = mi.rcWork.left + (mi.rcWork.right - mi.rcWork.left - width) / 2;
+    const int y = mi.rcWork.top + (mi.rcWork.bottom - mi.rcWork.top - height) / 2;
+    SetWindowPos(dlg, nullptr, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 static INT_PTR CALLBACK AboutDlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
@@ -259,6 +304,7 @@ static INT_PTR CALLBACK AboutDlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         if (g_aboutBmp) {
             SendDlgItemMessageW(dlg, IDC_ABOUT_QR, STM_SETIMAGE, IMAGE_BITMAP,
                                 reinterpret_cast<LPARAM>(g_aboutBmp));
+            LayoutAboutDialog(dlg);
         }
         return TRUE;
     }
