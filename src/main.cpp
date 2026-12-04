@@ -8,11 +8,14 @@
 
 #include <cmath>
 #include <cstdio>
-#include <string>
 #include <cwctype>
+#include <string>
+#include <vector>
+#include <winver.h>
 
 #include "assoc.h"
 #include "bench.h"
+#include "image_loader.h"
 #include "render_d3d.h"
 #include "viewer.h"
 
@@ -30,9 +33,15 @@ static const UINT kIdSharp = 9;
 static const UINT kIdDefaultSize = 10;
 static const UINT kIdRotateCW = 11;
 static const UINT kIdRotateCCW = 12;
+static const UINT kIdAbout = 13;
 
 static const int IDD_INFO = 101;
 static const int IDC_INFO_TEXT = 1001;
+static const int IDD_ABOUT = 102;
+static const int IDC_ABOUT_QR = 1002;
+static const int IDC_ABOUT_LINK = 1003;
+static const int IDC_ABOUT_VERSION = 1004;
+static const int IDB_DONATE = 201;
 
 static HINSTANCE g_inst = nullptr;
 static std::wstring g_infoText;
@@ -204,6 +213,99 @@ static void ShowImageInfo()
     DialogBoxParamW(g_inst, MAKEINTRESOURCEW(IDD_INFO), g.hwnd, InfoDlgProc, 0);
 }
 
+// ---------- 关于对话框 ----------
+
+static HBITMAP g_aboutBmp = nullptr;
+
+static std::wstring AppVersionText()
+{
+    wchar_t path[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, path, MAX_PATH);
+
+    DWORD handle = 0;
+    DWORD size = GetFileVersionInfoSizeW(path, &handle);
+    if (!size) return L"版本";
+    std::vector<BYTE> buf(size);
+    if (!GetFileVersionInfoW(path, 0, size, buf.data())) return L"版本";
+
+    VS_FIXEDFILEINFO* info = nullptr;
+    UINT len = 0;
+    if (!VerQueryValueW(buf.data(), L"\\", reinterpret_cast<void**>(&info), &len) || !info) {
+        return L"版本";
+    }
+
+    wchar_t text[64];
+    _snwprintf(text, 64, L"版本 %u.%u.%u",
+               HIWORD(info->dwFileVersionMS), LOWORD(info->dwFileVersionMS),
+               HIWORD(info->dwFileVersionLS));
+    return text;
+}
+
+static INT_PTR CALLBACK AboutDlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
+{
+    switch (msg) {
+    case WM_INITDIALOG: {
+        SetDlgItemTextW(dlg, IDC_ABOUT_VERSION, AppVersionText().c_str());
+
+        HRSRC res = FindResourceW(g_inst, MAKEINTRESOURCEW(IDB_DONATE), RT_RCDATA);
+        if (res) {
+            HGLOBAL mem = LoadResource(g_inst, res);
+            const void* data = mem ? LockResource(mem) : nullptr;
+            DWORD size = SizeofResource(g_inst, res);
+            if (data && size) {
+                g_aboutBmp = LoadPngFromMemory(data, size, 2);
+            }
+        }
+        if (g_aboutBmp) {
+            SendDlgItemMessageW(dlg, IDC_ABOUT_QR, STM_SETIMAGE, IMAGE_BITMAP,
+                                reinterpret_cast<LPARAM>(g_aboutBmp));
+        }
+        return TRUE;
+    }
+    case WM_COMMAND:
+        switch (LOWORD(wp)) {
+        case IDC_ABOUT_LINK:
+            if (HIWORD(wp) == STN_CLICKED) {
+                ShellExecuteW(nullptr, L"open",
+                              L"https://github.com/one18mb/LiteView",
+                              nullptr, nullptr, SW_SHOWNORMAL);
+                return TRUE;
+            }
+            break;
+        case IDCANCEL:
+        case IDOK:
+            EndDialog(dlg, 0);
+            return TRUE;
+        default:
+            break;
+        }
+        return FALSE;
+    case WM_CTLCOLORSTATIC:
+        if (reinterpret_cast<HWND>(lp) == GetDlgItem(dlg, IDC_ABOUT_LINK)) {
+            HDC dc = reinterpret_cast<HDC>(wp);
+            SetTextColor(dc, RGB(0, 102, 204));
+            SetBkMode(dc, TRANSPARENT);
+            return reinterpret_cast<INT_PTR>(GetSysColorBrush(COLOR_BTNFACE));
+        }
+        break;
+    case WM_CLOSE:
+        EndDialog(dlg, 0);
+        return TRUE;
+    case WM_DESTROY:
+        if (g_aboutBmp) {
+            DeleteObject(g_aboutBmp);
+            g_aboutBmp = nullptr;
+        }
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static void ShowAbout()
+{
+    DialogBoxParamW(g_inst, MAKEINTRESOURCEW(IDD_ABOUT), g.hwnd, AboutDlgProc, 0);
+}
+
 // ---------- 窗口行为 ----------
 
 static void ToggleTopmost()
@@ -265,6 +367,8 @@ static void ShowContextMenu(HWND hwnd)
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kIdAssoc,
                 AssocIsRegistered() ? L"还原注册表" : L"设为默认看图程序");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, kIdAbout, L"关于");
 
     POINT pt;
     GetCursorPos(&pt);
@@ -308,6 +412,7 @@ static void ShowContextMenu(HWND hwnd)
             AssocOpenDefaultAppsUI();
         }
         break;
+    case kIdAbout: ShowAbout(); break;
     default: break;
     }
 }

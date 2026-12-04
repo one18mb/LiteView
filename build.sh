@@ -37,20 +37,20 @@ mkdir -p "$OUT"
     src/image_loader.cpp src/assoc.cpp src/resample.cpp src/render_d3d.cpp \
     "$OUT/LiteView.res.o" \
     -o "$OUT/LiteView.exe" -mwindows "${LDFLAGS[@]}" \
-    -ld3d11 -ldxgi -ldxguid -ldwmapi \
+    -ld3d11 -ldxgi -ldxguid -ldwmapi -lversion \
     -luser32 -lgdi32 -lole32 -lshell32 -lshlwapi -ladvapi32
 
-# 只去掉 DWARF，再丢弃局部符号，保留全局符号表（约 474 KB）
+# 只去掉 DWARF，再丢弃局部符号，保留全局符号表（约 481 KB）
 "$STRIP" --strip-debug "$OUT/LiteView.exe"
 "$STRIP" -x "$OUT/LiteView.exe"
 
-# untrusted 版：完全剥离符号（约 314 KB）。部分杀软会对 stripped 版本误报，单独命名。
+# untrusted 版：完全剥离符号（约 319 KB）。部分杀软会对 stripped 版本误报，单独命名。
 "$CXX" "${CXXFLAGS[@]}" \
     src/main.cpp src/viewer.cpp src/bench.cpp \
     src/image_loader.cpp src/assoc.cpp src/resample.cpp src/render_d3d.cpp \
     "$OUT/LiteView.res.o" \
     -o "$OUT/LiteView-untrusted.exe" -mwindows "${LDFLAGS[@]}" -s \
-    -ld3d11 -ldxgi -ldxguid -ldwmapi \
+    -ld3d11 -ldxgi -ldxguid -ldwmapi -lversion \
     -luser32 -lgdi32 -lole32 -lshell32 -lshlwapi -ladvapi32
 
 "$CXX" "${CXXFLAGS[@]}" src/selftest.cpp src/image_loader.cpp src/resample.cpp \
