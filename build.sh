@@ -44,12 +44,12 @@ mkdir -p "$OUT"
 "$STRIP" --strip-debug "$OUT/LiteView.exe"
 "$STRIP" -x "$OUT/LiteView.exe"
 
-# 极简版：完全剥离符号（约 314 KB）。部分杀软会对 stripped 版本误报，单独命名。
+# untrusted 版：完全剥离符号（约 314 KB）。部分杀软会对 stripped 版本误报，单独命名。
 "$CXX" "${CXXFLAGS[@]}" \
     src/main.cpp src/viewer.cpp src/bench.cpp \
     src/image_loader.cpp src/assoc.cpp src/resample.cpp src/render_d3d.cpp \
     "$OUT/LiteView.res.o" \
-    -o "$OUT/LiteView-min.exe" -mwindows "${LDFLAGS[@]}" -s \
+    -o "$OUT/LiteView-untrusted.exe" -mwindows "${LDFLAGS[@]}" -s \
     -ld3d11 -ldxgi -ldxguid -ldwmapi \
     -luser32 -lgdi32 -lole32 -lshell32 -lshlwapi -ladvapi32
 
