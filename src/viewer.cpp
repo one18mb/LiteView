@@ -204,6 +204,9 @@ void FitWindowToImage()
     int x = mi.rcWork.left + ((mi.rcWork.right - mi.rcWork.left) - outerW) / 2;
     int y = mi.rcWork.top + ((mi.rcWork.bottom - mi.rcWork.top) - outerH) / 2;
 
+    // 最大化时先还原，否则 SetWindowPos 不会退出最大化，标题栏仍显示“还原窗口”图标
+    if (IsZoomed(g.hwnd)) ShowWindow(g.hwnd, SW_RESTORE);
+
     SetWindowPos(g.hwnd, nullptr, x, y, outerW, outerH,
                  SWP_NOZORDER | SWP_NOACTIVATE);
     RecalcFit();

@@ -1,15 +1,14 @@
 # 看图 — 极简 Windows 看图器
 
-看图（英文名 LiteView）提供两个单文件版本：标准版约 484 KB，untrusted 版约 322 KB。绿色免安装，双击即用，不联网、不驻留，不依赖任何第三方 DLL。程序文件名分别为 `LiteView.exe` 与 `LiteView-untrusted.exe`。
+看图（英文名 LiteView）是单文件 Windows 看图器，约 322 KB。绿色免安装，双击即用，不联网、不驻留，不依赖任何第三方 DLL。程序文件名为 `LiteView.exe`。
 
 它只做一件事：把图片快速、干净地显示出来。没有图库、没有编辑功能，旋转和缩放都只影响当前显示，永远不会改动原文件。
 
 ## 下载
 
-- 当前版本：1.6.2
+- 当前版本：1.6.3
 - [最新发布](https://github.com/one18mb/LiteView/releases/latest) → 下载
-- `LiteView.exe`（标准版，约 484 KB）：保留全局符号表，本机 360 实测不误报，推荐日常使用
-- `LiteView-untrusted.exe`（untrusted，约 322 KB）：完全剥离符号；360 会报 `HEUR/QVM…`，需加信任区，其他环境可直接用
+- `LiteView.exe`（约 322 KB）：单文件、完全剥离符号；360 等杀软可能按 `HEUR/QVM…` 误报，加入信任区/白名单即可
 - 适用于 Windows 10/11 x64，无需安装，放到任意目录双击即可
 - 也可以带图片路径启动：`LiteView.exe D:\photos\a.jpg`
 - 不带参数启动会打开一个最小空窗口，把图片或文件夹直接拖进去即可
@@ -17,7 +16,7 @@
 ## 特点
 
 - **快**：进程内首帧约 0.3 秒；从双击到出图约 0.8 秒（含系统与杀软扫描）
-- **小**：标准版约 484 KB、untrusted 版约 322 KB，静态链接 CRT，不依赖 Visual C++ 运行库
+- **小**：约 322 KB，静态链接 CRT，不依赖 Visual C++ 运行库
 - **干净**：纯黑标题栏与背景，没有工具栏和状态栏；旋转、缩放不写回文件
 - **清晰**：100% 显示时逐像素对应原图；缩放时 GPU 双三次采样，可切换「锐化」做点采样
 - **可靠**：WIC 解码 + Direct3D 11 渲染；显卡不可用时自动改用 WARP 软件渲染
@@ -97,14 +96,9 @@ WebP、HEIC / HEIF、AVIF、JXL 依赖系统已安装的 WIC 扩展包（部分�
 
 彻底解决需要代码签名，当前版本未签名。
 
-### 为什么有两个版本，exe 为什么变大了
+### 为什么会被杀软误报，exe 为什么这么小
 
-从 1.5.3 起不再完全剥离符号：360 QVM 等启发式引擎会把“体积不小、符号被完全剥光”的 MinGW 程序判成可疑样本。
-
-- **标准版 `LiteView.exe`**：保留全局符号表、只删除调试信息，约 484 KB；本机 360 实测不报
-- **untrusted 版 `LiteView-untrusted.exe`**：完全剥离符号，约 322 KB；360 会按 `HEUR/QVM…` 误报，需要加信任区
-
-两个版本的功能、运行内存和性能完全一致，符号表不会加载进内存。
+程序用 mingw-w64 静态编译并完全剥离符号，体积约 322 KB。360 QVM 等启发式引擎可能对这类 MinGW PE 报 `HEUR/QVM…`，属于误报，不是文件损坏；把 exe 加入信任区/白名单，或通过杀软弹窗的「误报反馈」提交样本即可。彻底解决需要代码签名，当前版本未签名。
 
 ### 双击后提示「无法验证发布者的安全警告」
 
@@ -139,7 +133,7 @@ flip 全屏会进入 DirectFlip / 独立扫描，此时 DWM 暂停合成，AMD R
 7. 不支持多显示器不同 DPI 下的最小窗口精确适配（最小尺寸按主显示器 DPI 计算）
 8. GPU 不可用时自动尝试 WARP（同一套渲染代码），再失败则报错退出
 9. 全屏 + 驱动级游戏覆盖层存在兼容性问题，见上方「常见问题」
-10. untrusted 版 `LiteView-untrusted.exe` 会被 360 等按 `HEUR/QVM…` 误报；对杀软敏感的环境请用标准版，或提交误报/加入信任区
+10. 完全剥离符号的 MinGW PE 可能被 360 等按 `HEUR/QVM…` 误报；请直接加入信任区/白名单
 
 ## 性能（本机实测）
 
@@ -178,7 +172,7 @@ flip 全屏会进入 DirectFlip / 独立扫描，此时 DWM 暂停合成，AMD R
 
 ```bash
 ./setup_env.sh      # 新环境：安装 mingw-w64
-./build.sh          # 产物：build/LiteView.exe、build/LiteView-untrusted.exe、build/LiteViewSelfTest.exe
+./build.sh          # 产物：build/LiteView.exe、build/LiteViewSelfTest.exe
 ./build.sh clean    # 清理 build/
 ```
 
@@ -232,6 +226,10 @@ LiteView/
 ```
 
 ## 变更记录
+
+### 1.6.3
+- 移除标准版 / untrusted 双版本，只发布单一 `LiteView.exe`（完全剥离符号，约 322 KB）；杀软误报直接加信任区/白名单
+- 修复窗口最大化时按空格或右键「默认大小」后，窗口虽已还原变小，标题栏仍显示“还原窗口”图标的问题
 
 ### 1.6.2
 - 关于对话框重排：版本、作者、源码改为标准 k:v 两列，标签统一带全角冒号，值在同一列左对齐
