@@ -9,7 +9,7 @@ cd "$(dirname "$0")"
 
 src="build/LiteView.exe"
 if [ ! -f "$src" ]; then
-    echo "缺少 $src，先运行 ./build.sh" >&2
+    echo "缺少 $src，先运行 make" >&2
     exit 1
 fi
 if ! command -v cmd.exe >/dev/null 2>&1; then

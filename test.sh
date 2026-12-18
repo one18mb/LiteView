@@ -21,7 +21,7 @@ for arg in "$@"; do
 done
 
 if [ ! -f build/LiteView.exe ] || [ ! -f build/LiteViewSelfTest.exe ]; then
-    echo "缺少 build/ 产物，先运行 ./build.sh" >&2
+    echo "缺少 build/ 产物，先运行 make" >&2
     exit 1
 fi
 

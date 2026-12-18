@@ -165,16 +165,21 @@ flip 全屏会进入 DirectFlip / 独立扫描，此时 DWM 暂停合成，AMD R
 | 组件 | 要求 | 用途 |
 |---|---|---|
 | mingw-w64 GCC | 支持 C++17（`x86_64-w64-mingw32`） | 交叉编译 Windows x64 程序 |
+| GNU make | 3.81+ | 构建入口，支持对象增量编译 |
 | WSL2 | 可选 | Linux 侧编译宿主 |
 | Windows PowerShell | 5.1+（Win10/11 自带） | 原生运行、截图、性能测试 |
 
-构建直接用 mingw，不依赖 CMake、Ninja 或 Wine。Windows SDK 头文件与库（wincodec.h、d3d11.h、libwindowscodecs.a 等）随 mingw-w64 提供，无需安装 Visual Studio。
+构建直接用 GNU make + mingw，不依赖 CMake、Ninja 或 Wine。Windows SDK 头文件与库（wincodec.h、d3d11.h、libwindowscodecs.a 等）随 mingw-w64 提供，无需安装 Visual Studio。
 
 ```bash
-./setup_env.sh      # 新环境：安装 mingw-w64
-./build.sh          # 产物：build/LiteView.exe、build/LiteViewSelfTest.exe
-./build.sh clean    # 清理 build/
+./setup_env.sh      # 新环境：安装 mingw-w64 与 make
+make                # 产物：build/LiteView.exe、build/LiteViewSelfTest.exe
+make clean          # 清理 build/
+make test           # 构建并运行原生测试（可选）
+make run            # 构建并从 Windows 本地副本启动（可选）
 ```
+
+交叉工具链可用变量覆盖：`make CXX=g++ RC=windres`。
 
 Shader 以预编译字节码形式放在 `src/shaders_generated.h`，运行时不需要 `d3dcompiler_47.dll`。修改 `src/shaders.hlsl` 后，用 `tools/gen_shaders.cpp` 重新生成（需要 Windows interop，命令见文件头注释）。
 
@@ -216,10 +221,10 @@ LiteView/
 ├── src/selftest.cpp                  # 命令行解码与 mip 自检
 ├── tools/gen_shaders.cpp             # 从 HLSL 生成字节码头
 ├── tools/test.ps1                    # 原生测试：解码、启动计时、截图、报告
-├── build.sh                          # mingw 直编，无 CMake / Ninja
+├── Makefile                          # GNU make 构建：增量编译、clean/test/run
 ├── test.sh                           # WSL 入口，拉起 tools/test.ps1
 ├── run.sh                            # 复制到 Windows 本地目录后启动，避开网络位置警告
-├── setup_env.sh                      # 安装 mingw-w64
+├── setup_env.sh                      # 安装 mingw-w64 与 make
 ├── SPEC-frontend.md                  # 行为规范
 ├── LICENSE                           # MIT
 └── .gitignore
@@ -230,6 +235,7 @@ LiteView/
 ### 1.6.3
 - 移除标准版 / untrusted 双版本，只发布单一 `LiteView.exe`（完全剥离符号，约 322 KB）；杀软误报直接加信任区/白名单
 - 修复窗口最大化时按空格或右键「默认大小」后，窗口虽已还原变小，标题栏仍显示“还原窗口”图标的问题
+- 构建迁移到 GNU make（`Makefile`，支持增量编译、clean/test/run），移除 `build.sh`
 
 ### 1.6.2
 - 关于对话框重排：版本、作者、源码改为标准 k:v 两列，标签统一带全角冒号，值在同一列左对齐

@@ -18,11 +18,11 @@ if (-not $OutDir) { $OutDir = Join-Path $repo 'build\test' }
 $selfTest = Join-Path (Split-Path -Parent $Exe) 'LiteViewSelfTest.exe'
 
 if (-not (Test-Path $Exe)) {
-    Write-Host "FAIL: $Exe not found. Run ./build.sh first."
+    Write-Host "FAIL: $Exe not found. Run make first."
     exit 1
 }
 if (-not (Test-Path $selfTest)) {
-    Write-Host "FAIL: $selfTest not found. Run ./build.sh first."
+    Write-Host "FAIL: $selfTest not found. Run make first."
     exit 1
 }
 

@@ -3,7 +3,7 @@
 set -euo pipefail
 
 sudo apt-get update -qq
-DEBIAN_FRONTEND=noninteractive sudo apt-get install -y -qq mingw-w64
+DEBIAN_FRONTEND=noninteractive sudo apt-get install -y -qq mingw-w64 make
 
 echo "--- 校验 ---"
 x86_64-w64-mingw32-g++ --version | head -1
@@ -12,4 +12,4 @@ if command -v powershell.exe >/dev/null 2>&1; then
 else
     echo "警告：未找到 powershell.exe，WSL interop 未启用，./test.sh 无法运行" >&2
 fi
-echo "环境就绪：./build.sh 构建，./test.sh 原生测试"
+echo "环境就绪：make 构建，./test.sh 原生测试"
